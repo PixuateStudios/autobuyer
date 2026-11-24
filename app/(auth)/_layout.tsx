@@ -1,11 +1,15 @@
-import { useAuth } from "@/lib/auth";
+import { peekBudgetSetup, useAuth } from "@/lib/auth";
 import { Redirect, Stack } from "expo-router";
 
 export default function AuthLayout() {
-  const { user, ready } = useAuth();
+  const { user, ready, needsBudgetSetup } = useAuth();
 
   if (!ready) {
     return null;
+  }
+
+  if (user && (needsBudgetSetup || peekBudgetSetup())) {
+    return <Redirect href="/setup-budget" />;
   }
 
   if (user) {

@@ -7,9 +7,14 @@ import "@/lib/callBackground";
 import { ChatProvider } from "@/lib/chat";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
+import { colors } from "@/constants/theme";
+import { Image } from "expo-image";
 import { useFonts } from "expo-font";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+
+const BOOT_LOGO = require("../assets/icons/company/carloop.png");
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
@@ -25,21 +30,26 @@ export default function RootLayout() {
     "600": require("../assets/fonts/Inter_600.ttf"),
     "400": require("../assets/fonts/Inter_400.ttf"),
   })
-  const [isReady, setIsReady] = useState(true);
-  
-  useEffect(() => {
-    setTimeout(() => setIsReady(true), 3000); // Simulated delay for splash screen
+  const [booting, setBooting] = useState(true);
+  const cover = useSharedValue(1);
 
-    if (isReady) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
-  
-  if (!isReady) {
-    return null;
-  }
-  
+  const hideNativeSplash = useCallback(() => {
+    SplashScreen.hideAsync().catch(() => undefined);
+  }, []);
+  const finishBoot = useCallback(() => setBooting(false), []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    cover.value = withTiming(0, { duration: 480, easing: Easing.out(Easing.cubic) }, (finished) => {
+      if (finished) runOnJS(finishBoot)();
+    });
+  }, [cover, finishBoot, loaded]);
+
+  const coverStyle = useAnimatedStyle(() => ({ opacity: cover.value }));
+
   return (
+    <View style={styles.bootRoot}>
+    {loaded ? (
     <AuthProvider>
       <BuyerProvider>
         <ChatProvider>
@@ -74,6 +84,10 @@ export default function RootLayout() {
                 name="interest-edit"
                 options={{ headerShown: false, animation: "slide_from_bottom", presentation: "modal" }}
               />
+              <Stack.Screen
+                name="setup-budget"
+                options={{ headerShown: false, animation: "fade" }}
+              />
               <Stack.Screen name="chat-new" options={{ headerShown: false, animation: "slide_from_bottom", presentation: "modal" }} />
               <Stack.Screen name="chat/[id]" options={{ headerShown: false }} />
               <Stack.Screen name="call/[id]" options={{ headerShown: false, animation: "fade", gestureEnabled: false }} />
@@ -84,9 +98,36 @@ export default function RootLayout() {
         </ChatProvider>
       </BuyerProvider>
     </AuthProvider>
+    ) : null}
+    {booting ? (
+      <Animated.View
+        pointerEvents="none"
+        onLayout={hideNativeSplash}
+        style={[StyleSheet.absoluteFill, styles.boot, coverStyle]}
+      >
+        <Image source={BOOT_LOGO} style={styles.bootLogo} contentFit="contain" />
+      </Animated.View>
+    ) : null}
+    </View>
   );
 }
 
+
+const styles = StyleSheet.create({
+  bootRoot: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  boot: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.background,
+  },
+  bootLogo: {
+    width: 196,
+    height: 48,
+  },
+});
 
 export const globalStyles = StyleSheet.create({
   h1: {

@@ -6,71 +6,64 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export function IncomingCallOverlay() {
   const insets = useSafeAreaInsets();
-  const { incoming, answerCall, declineCall, usesNativeUi } = useCall();
+  const { incoming, answerCall, declineCall } = useCall();
 
-  if (!incoming || usesNativeUi) {
-    return null;
-  }
+  if (!incoming) return null;
 
   return (
-    <View style={[styles.wrap, { paddingTop: insets.top + 48, paddingBottom: insets.bottom + 48 }]}>
-      <Text style={styles.kicker}>Incoming call</Text>
-      <Text style={styles.name}>{incoming.callerName}</Text>
-      <Text style={styles.sub}>Audio call</Text>
-      <View style={styles.actions}>
-        <TouchableOpacity style={[styles.round, styles.decline]} onPress={() => declineCall(incoming.id)}>
-          <Ionicons name="call" size={28} color="#fff" style={{ transform: [{ rotate: "135deg" }] }} />
-        </TouchableOpacity>
-        <TouchableOpacity style={[styles.round, styles.answer]} onPress={() => answerCall(incoming)}>
-          <Ionicons name="call" size={28} color="#fff" />
-        </TouchableOpacity>
+    <View style={[styles.wrap, { top: insets.top + 8 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.kicker}>Incoming call</Text>
+        <Text style={styles.name} numberOfLines={2}>
+          {incoming.callerName} is calling you
+        </Text>
       </View>
+      <TouchableOpacity style={[styles.round, styles.decline]} onPress={() => declineCall(incoming.id)}>
+        <Ionicons name="call" size={18} color="#fff" style={{ transform: [{ rotate: "135deg" }] }} />
+      </TouchableOpacity>
+      <TouchableOpacity style={[styles.round, styles.answer]} onPress={() => answerCall(incoming)}>
+        <Ionicons name="call" size={18} color="#fff" />
+      </TouchableOpacity>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    ...StyleSheet.absoluteFillObject,
+    position: "absolute",
+    left: 12,
+    right: 12,
     zIndex: 50,
     backgroundColor: "#0F172A",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 24,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
   },
   kicker: {
     fontFamily: fonts.semibold,
-    fontSize: 13,
-    letterSpacing: 1.4,
+    fontSize: 11,
+    letterSpacing: 0.8,
     color: "#94A3B8",
     textTransform: "uppercase",
   },
   name: {
     fontFamily: fonts.bold,
-    fontSize: 32,
+    fontSize: 16,
     color: "#fff",
-    textAlign: "center",
-  },
-  sub: {
-    fontFamily: fonts.regular,
-    fontSize: 15,
-    color: "#94A3B8",
-  },
-  actions: {
-    flexDirection: "row",
-    gap: 40,
+    marginTop: 2,
   },
   round: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
   },
-  decline: {
-    backgroundColor: colors.red,
-  },
-  answer: {
-    backgroundColor: colors.green,
-  },
+  decline: { backgroundColor: colors.red },
+  answer: { backgroundColor: colors.green },
 });

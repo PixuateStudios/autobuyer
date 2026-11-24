@@ -1,4 +1,8 @@
+import { GUEST_STORAGE_KEY } from "@/lib/guest";
+
+export const SETUP_BUDGET_KEY = "carloop.setupBudget";
 import { auth } from "@/lib/firebase";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -11,21 +15,70 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 type AuthContextValue = {
   user: User | null;
+  guest: boolean;
   ready: boolean;
+  canBrowse: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
+  register: (firstName: string, lastName: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  enterGuest: () => Promise<void>;
+  exitGuest: () => Promise<void>;
+  needsBudgetSetup: boolean;
+  clearBudgetSetup: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+let guestFlag = false;
+let setupFlag = false;
+
+export function peekGuest() {
+  return guestFlag;
+}
+
+export function peekBudgetSetup() {
+  return setupFlag;
+}
+
+let notifyBudgetSetup: (() => void) | null = null;
+
+export async function markBudgetSetup() {
+  setupFlag = true;
+  await AsyncStorage.setItem(SETUP_BUDGET_KEY, "1");
+  notifyBudgetSetup?.();
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [guest, setGuest] = useState(false);
+  const [needsBudgetSetup, setNeedsBudgetSetup] = useState(false);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (next) => {
-      setUser(next);
+    notifyBudgetSetup = () => setNeedsBudgetSetup(true);
+    return () => {
+      notifyBudgetSetup = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (next) => {
+      if (next) {
+        guestFlag = false;
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        setGuest(false);
+        const pending = await AsyncStorage.getItem(SETUP_BUDGET_KEY);
+        setupFlag = pending === "1" || setupFlag;
+        setNeedsBudgetSetup(setupFlag);
+        setUser(next);
+      } else {
+        const stored = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
+        guestFlag = stored === "1" || guestFlag;
+        setGuest(guestFlag);
+        setupFlag = false;
+        setNeedsBudgetSetup(false);
+        setUser(null);
+      }
       setReady(true);
     });
     return unsub;
@@ -34,24 +87,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      guest,
       ready,
+      needsBudgetSetup: needsBudgetSetup || setupFlag,
+      canBrowse: !!user || guest || guestFlag,
       login: async (email, password) => {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       },
-      register: async (name, email, password) => {
+      register: async (firstName, lastName, email, password) => {
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        const trimmed = name.trim();
+        const trimmed = `${firstName.trim()} ${lastName.trim()}`.trim();
         if (trimmed) {
           await updateProfile(cred.user, { displayName: trimmed });
           await cred.user.reload();
         }
+        setupFlag = true;
+        await AsyncStorage.setItem(SETUP_BUDGET_KEY, "1");
+        setNeedsBudgetSetup(true);
         setUser(auth.currentUser);
       },
       logout: async () => {
+        guestFlag = false;
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        setGuest(false);
         await signOut(auth);
       },
+      enterGuest: async () => {
+        guestFlag = true;
+        setGuest(true);
+        await AsyncStorage.setItem(GUEST_STORAGE_KEY, "1");
+      },
+      exitGuest: async () => {
+        guestFlag = false;
+        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+        setGuest(false);
+      },
+      clearBudgetSetup: async () => {
+        setupFlag = false;
+        await AsyncStorage.removeItem(SETUP_BUDGET_KEY);
+        setNeedsBudgetSetup(false);
+      },
     }),
-    [user, ready]
+    [user, guest, ready, needsBudgetSetup]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -16,7 +16,7 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import * as Notifications from "expo-notifications";
+import * as Notifications from "@/lib/notifications";
 import { router } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { newId } from "@/lib/buyer";
@@ -28,7 +28,6 @@ import {
   onNativeEnd,
   setNativeCallConnected,
   setupNativeCalling,
-  showNativeIncoming,
   startNativeOutgoing,
   uuidForCall,
 } from "@/lib/nativeCall";
@@ -99,6 +98,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const iceUnsub = useRef<(() => void) | null>(null);
   const callUnsub = useRef<(() => void) | null>(null);
   const incomingRef = useRef<CallDoc | null>(null);
+  const notifiedCallId = useRef<string | null>(null);
   const activeRef = useRef<CallDoc | null>(null);
   const answerRef = useRef<(call: CallDoc) => Promise<void>>(async () => undefined);
   const declineRef = useRef<(id: string) => Promise<void>>(async () => undefined);
@@ -174,7 +174,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const goToCallScreen = useCallback((callId: string) => {
-    if (hasNativeCalling()) return;
     router.push({ pathname: "/call/[id]", params: { id: callId } });
   }, []);
 
@@ -235,13 +234,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
         nativeUuid?: string;
       };
       if (data?.type !== "incoming-call" || !data.callId) return;
-      if (data.nativeUuid) bindCallUuid(String(data.callId), String(data.nativeUuid));
-      const shown = showNativeIncoming(
-        String(data.callId),
-        String(data.callerName || "Dealer"),
-        data.nativeUuid ? String(data.nativeUuid) : undefined
-      );
-      if (shown) setUsesNativeUi(true);
     });
     const tapped = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response.notification.request.content.data as {
@@ -251,12 +243,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
         nativeUuid?: string;
       };
       if (data?.type !== "incoming-call" || !data.callId) return;
-      if (data.nativeUuid) bindCallUuid(String(data.callId), String(data.nativeUuid));
-      showNativeIncoming(
-        String(data.callId),
-        String(data.callerName || "Dealer"),
-        data.nativeUuid ? String(data.nativeUuid) : undefined
-      );
     });
     return () => {
       received.remove();
@@ -281,15 +267,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
           (row) => row.users.includes(user.uid) && (row.status === "active" || row.status === "ringing")
         );
         setIncoming(mineIncoming ?? null);
-        if (mineIncoming) {
-          if (mineIncoming.nativeUuid) bindCallUuid(mineIncoming.id, mineIncoming.nativeUuid);
-          const shown = showNativeIncoming(
-            mineIncoming.id,
-            mineIncoming.callerName,
-            mineIncoming.nativeUuid
-          );
-          if (shown) setUsesNativeUi(true);
+        setUsesNativeUi(false);
+        if (mineIncoming && notifiedCallId.current !== mineIncoming.id) {
+          notifiedCallId.current = mineIncoming.id;
+          Notifications.scheduleNotificationAsync({
+            content: {
+              title: `${mineIncoming.callerName || "Dealer"} is calling you`,
+              body: "Open Carloop to accept or decline.",
+              data: { type: "incoming-call", callId: mineIncoming.id, callerName: mineIncoming.callerName },
+              sound: "default",
+            },
+            trigger: null,
+          }).catch(() => undefined);
         }
+        if (!mineIncoming) notifiedCallId.current = null;
         if (live && live.status === "active") {
           setActiveCall(live);
           setNativeCallConnected(live.id);

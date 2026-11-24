@@ -1,35 +1,24 @@
 import { BrandLogo, BRAND_LOGO_HEIGHT, TAB_HEADER_PAD_TOP, TAB_HEADER_PAD_X } from "@/components/ScreenHeader";
-import { colors, fonts } from "@/constants/theme";
-import { LinearGradient } from "expo-linear-gradient";
+import { fonts } from "@/constants/theme";
+import { Image } from "expo-image";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-const SLOGAN = "The safest\nway to buy\na car.";
+const HERO = require("@/assets/images/home-hero-cars.png");
+const SLOGAN = "Let dealers find you.";
 
 export function HomeBanner() {
   const insets = useSafeAreaInsets();
 
   return (
-    <View style={[styles.root, { height: 232 + insets.top }]}>
-      <LinearGradient
-        colors={["#06102A", "#0A1B4A", "#16307A"]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-
-      <View style={[styles.overlay, { paddingTop: insets.top + TAB_HEADER_PAD_TOP }]}>
-        <BrandLogo height={BRAND_LOGO_HEIGHT} />
-
-        <View style={styles.copy}>
-          <View>
-            <Text style={[styles.slogan, styles.depthFar]}>{SLOGAN}</Text>
-            <Text style={[styles.slogan, styles.depthMid]}>{SLOGAN}</Text>
-            <Text style={[styles.slogan, styles.face]}>{SLOGAN}</Text>
-          </View>
-          <Text style={styles.lede}>Dealerships find you.</Text>
-        </View>
+    <View style={[styles.root, { paddingTop: insets.top + TAB_HEADER_PAD_TOP }]}>
+      <View style={styles.logoRow}>
+        <BrandLogo height={BRAND_LOGO_HEIGHT} tintColor="#FFFFFF" />
+      </View>
+      <Image source={HERO} style={styles.photo} contentFit="cover" contentPosition="center" />
+      <View style={styles.copy}>
+        <Text style={styles.slogan}>{SLOGAN}</Text>
+        <Text style={styles.lede}>Dealerships browse buyers. You wait for the right fit.</Text>
       </View>
     </View>
   );
@@ -38,42 +27,36 @@ export function HomeBanner() {
 const styles = StyleSheet.create({
   root: {
     width: "100%",
-    backgroundColor: "#06102A",
+    backgroundColor: "#08498B",
+    overflow: "hidden",
   },
-  overlay: {
-    flex: 1,
+  logoRow: {
+    alignItems: "flex-start",
     paddingHorizontal: TAB_HEADER_PAD_X,
-    paddingBottom: 18,
-    justifyContent: "space-between",
+    paddingBottom: 8,
+  },
+  photo: {
+    width: "125%",
+    height: 188,
+    marginLeft: "-12.5%",
   },
   copy: {
-    maxWidth: 200,
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 24,
   },
   slogan: {
     fontFamily: fonts.display,
-    fontSize: 34,
-    lineHeight: 36,
-    letterSpacing: -1.1,
-  },
-  depthFar: {
-    position: "absolute",
-    top: 6,
-    left: 5,
-    color: "#04143A",
-  },
-  depthMid: {
-    position: "absolute",
-    top: 3,
-    left: 2,
-    color: colors.accent,
-  },
-  face: {
+    fontSize: 26,
+    lineHeight: 30,
+    letterSpacing: -0.7,
     color: "#FFFFFF",
   },
   lede: {
-    marginTop: 14,
-    fontFamily: fonts.semibold,
+    marginTop: 6,
+    fontFamily: fonts.regular,
     fontSize: 14,
-    color: "#FFFFFF",
+    lineHeight: 20,
+    color: "rgba(255,255,255,0.86)",
   },
 });

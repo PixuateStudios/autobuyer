@@ -1,5 +1,5 @@
 import { BrandLogo } from "@/components/ScreenHeader";
-import { useAuth } from "@/lib/auth";
+import { peekBudgetSetup, peekGuest, useAuth } from "@/lib/auth";
 import { Redirect } from "expo-router";
 import { View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -32,13 +32,17 @@ function Splash() {
 }
 
 export default function Index() {
-  const { user, ready } = useAuth();
+  const { user, guest, ready, needsBudgetSetup } = useAuth();
 
   if (!ready) {
     return <Splash />;
   }
 
-  if (user) {
+  if (user && (needsBudgetSetup || peekBudgetSetup())) {
+    return <Redirect href="/setup-budget" />;
+  }
+
+  if (user || guest || peekGuest()) {
     return <Redirect href="/home" />;
   }
 

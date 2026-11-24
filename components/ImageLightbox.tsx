@@ -1,4 +1,5 @@
 import { colors } from "@/constants/theme";
+import { vehiclePhotoSource, type VehiclePhoto } from "@/lib/vehicles";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
@@ -79,7 +80,7 @@ export function ImageLightbox({
   index = 0,
   onClose,
 }: {
-  uris: string[] | null;
+  uris: VehiclePhoto[] | null;
   index?: number;
   onClose: () => void;
 }) {
@@ -107,16 +108,16 @@ export function ImageLightbox({
         </TouchableOpacity>
         {uris?.length ? (
           <ScrollView
-            key={`${uris.join("|")}-${index}`}
+            key={uris.map(String).join("|") + `-${index}`}
             horizontal
             pagingEnabled
             showsHorizontalScrollIndicator={false}
             onMomentumScrollEnd={onScroll}
             contentOffset={{ x: index * width, y: 0 }}
           >
-            {uris.map((uri) => (
-              <Pressable key={uri} style={{ width, height: SCREEN.height }} onPress={onClose}>
-                <Image source={{ uri }} style={styles.full} contentFit="contain" />
+            {uris.map((uri, i) => (
+              <Pressable key={String(uri)} style={{ width, height: SCREEN.height }} onPress={onClose}>
+                <Image source={vehiclePhotoSource(uri)} style={styles.full} contentFit="contain" />
               </Pressable>
             ))}
           </ScrollView>
@@ -124,7 +125,7 @@ export function ImageLightbox({
         {uris && uris.length > 1 ? (
           <View style={[styles.dots, { bottom: insets.bottom + 16 }]}>
             {uris.map((uri, i) => (
-              <View key={uri} style={[styles.dot, i === page && styles.dotOn]} />
+              <View key={String(uri)} style={[styles.dot, i === page && styles.dotOn]} />
             ))}
           </View>
         ) : null}

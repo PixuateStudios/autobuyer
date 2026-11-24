@@ -5,14 +5,54 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function canReleaseOffer(vehicleId) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let convId = request.resource.data.offeredConversationId;
+      let convPath = /databases/$(database)/documents/conversations/$(convId);
+      let hasExisting = resource.data.keys().hasAny(["offeredConversationId"]);
+      let existingConv = hasExisting ? resource.data.offeredConversationId : "";
+      let conv = get(convPath).data;
+      let hasLatest = conv.keys().hasAny(["latestOfferedVehicleId"]);
+      let latest = hasLatest ? conv.latestOfferedVehicleId : "";
+      let hasSeller = resource.data.keys().hasAny(["sellerId"]);
+      return changed.hasOnly(["status", "recentlyOfferedAt", "declinedByBuyerId", "declinedByBuyerIds", "offeredConversationId"])
+        && request.resource.data.status == "recently_offered"
+        && request.resource.data.declinedByBuyerId == request.auth.uid
+        && convId is string
+        && convId.size() > 0
+        && exists(convPath)
+        && conv.users.hasAny([request.auth.uid])
+        && (existingConv == "" || existingConv == convId)
+        && (
+          latest == vehicleId
+          || existingConv == convId
+          || (hasSeller && resource.data.sellerId is string && conv.users.hasAny([resource.data.sellerId]))
+        );
+    }
+
     function isMe(userId) {
       return signedIn() && request.auth.uid == userId;
     }
 
     match /users/{userId} {
-      allow create: if isMe(userId);
+      allow create: if isMe(userId)
+        && !("personalBalance" in request.resource.data)
+        && (!("balance" in request.resource.data) || request.resource.data.balance == 0)
+        && (!("unlockedBuyers" in request.resource.data) || request.resource.data.unlockedBuyers.size() == 0);
       allow read: if signedIn();
-      allow update, delete: if isMe(userId);
+      allow update: if isMe(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(["balance", "personalBalance", "unlockedBuyers"]);
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow read: if isMe(userId);
+        allow write: if false;
+      }
+      match /personalLedgers/{id} {
+        allow read: if isMe(userId);
+        allow write: if false;
+      }
     }
 
     match /buyers/{buyerId} {
@@ -24,7 +64,13 @@ service cloud.firestore {
     match /vehicles/{vehicleId} {
       allow read: if true;
       allow create: if signedIn() && request.resource.data.sellerId == request.auth.uid;
-      allow update, delete: if signedIn() && resource.data.sellerId == request.auth.uid;
+      allow update: if signedIn() && (
+        resource.data.sellerId == request.auth.uid
+        || request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["interestedBuyerIds", "interestedAt"])
+        || canReleaseOffer(vehicleId)
+      );
+      allow delete: if signedIn() && resource.data.sellerId == request.auth.uid;
     }
 
     match /requests/{requestId} {
@@ -48,6 +94,15 @@ service cloud.firestore {
       allow update, delete: if signedIn();
     }
 
+    match /walletRequests/{id} {
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == "pending"
+        && request.resource.data.type in ["topup", "unlock"];
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
     match /conversations/{conversationId} {
       allow get: if signedIn() && (
         resource == null || resource.data.users.hasAny([request.auth.uid])
@@ -57,7 +112,7 @@ service cloud.firestore {
         && request.resource.data.users.hasAny([request.auth.uid])
         && request.resource.data.users.size() == 2;
       allow update: if signedIn() && resource.data.users.hasAny([request.auth.uid]);
-      allow delete: if false;
+      allow delete: if signedIn() && resource.data.users.hasAny([request.auth.uid]);
 
       match /messages/{messageId} {
         allow get: if signedIn() && (

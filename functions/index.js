@@ -177,7 +177,11 @@ async function ringCallee(callId, data) {
     type: "incoming-call",
   };
   const results = {};
-  if (user.voipPushToken) {
+  const nativeRing =
+    user.role === "seller" ||
+    user.role === "manager" ||
+    String(user.voipBundleId || user.voipTopic || "").includes("autoseller");
+  if (user.voipPushToken && nativeRing) {
     results.voip = await sendVoip(user.voipPushToken, payload, user);
   }
   if (user.devicePushToken && user.pushPlatform === "android") {
@@ -188,7 +192,7 @@ async function ringCallee(callId, data) {
       results.fcm = { sent: false, error: String(error) };
     }
   }
-  if (user.expoPushToken && results.voip?.sent !== true) {
+  if (user.expoPushToken && (results.voip?.sent !== true || !nativeRing)) {
     try {
       results.expo = await sendExpoPush(user.expoPushToken, payload);
     } catch (error) {

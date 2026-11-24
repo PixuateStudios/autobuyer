@@ -3,9 +3,13 @@ type IconName =
   | "cash-outline"
   | "speedometer-outline"
   | "location-outline"
-  | "add-circle-outline";
+  | "add-circle-outline"
+  | "pricetag-outline"
+  | "card-outline";
 
-export type PreferenceKind = "body" | "budget" | "mileage" | "location" | "custom";
+export type PreferenceKind = "body" | "budget" | "payment" | "mileage" | "location" | "custom";
+
+export const DEFAULT_CONNECTION_LIMIT = 5;
 
 export type BuyerPreference = {
   id: string;
@@ -14,6 +18,8 @@ export type BuyerPreference = {
   bodyStyle?: string;
   minPrice?: number;
   maxPrice?: number;
+  minPayment?: number;
+  maxPayment?: number;
   minKm?: number;
   maxKm?: number;
   minMiles?: number;
@@ -27,15 +33,19 @@ export type VehicleInterest = {
   id: string;
   make: string;
   model: string;
+  trim?: string;
   yearMin?: number;
   yearMax?: number;
   bodyStyle?: string;
   color?: string;
+  condition?: string;
   tags: string[];
 };
 
 export type BuyerProfile = {
   name: string;
+  firstName: string;
+  lastName: string;
   status: string;
   location: string;
   placeId: string;
@@ -54,33 +64,58 @@ export type BuyerProfile = {
   currentVehicle: string;
   preapproved: string;
   photoUrl: string;
+  income: string;
+  creditScore: string;
+  connectionLimit: number | null;
+  filterTags: string[];
   preferences: BuyerPreference[];
   interests: VehicleInterest[];
 };
 
-export const emptyProfile = (name = ""): BuyerProfile => ({
-  name,
-  status: "",
-  location: "",
-  placeId: "",
-  lat: null,
-  lng: null,
-  geohash: "",
-  geohashPrefixes: [],
-  locationCity: "",
-  locationRegion: "",
-  locationCountry: "",
-  locationPostal: "",
-  bio: "",
-  timeline: "",
-  condition: "",
-  payment: "",
-  currentVehicle: "",
-  preapproved: "",
-  photoUrl: "",
-  preferences: [],
-  interests: [],
-});
+export function splitName(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return { firstName: "", lastName: "" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: "" };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
+}
+
+export function displayProfileName(profile: Pick<BuyerProfile, "name" | "firstName" | "lastName">) {
+  const combined = `${profile.firstName} ${profile.lastName}`.trim();
+  return combined || profile.name.trim() || "Your profile";
+}
+
+export const emptyProfile = (name = ""): BuyerProfile => {
+  const { firstName, lastName } = splitName(name);
+  return {
+    name: name.trim(),
+    firstName,
+    lastName,
+    status: "",
+    location: "",
+    placeId: "",
+    lat: null,
+    lng: null,
+    geohash: "",
+    geohashPrefixes: [],
+    locationCity: "",
+    locationRegion: "",
+    locationCountry: "",
+    locationPostal: "",
+    bio: "",
+    timeline: "",
+    condition: "",
+    payment: "",
+    currentVehicle: "",
+    preapproved: "",
+    photoUrl: "",
+    income: "",
+    creditScore: "",
+    connectionLimit: DEFAULT_CONNECTION_LIMIT,
+    filterTags: [],
+    preferences: [],
+    interests: [],
+  };
+};
 
 export function newId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -112,7 +147,7 @@ export const TIMELINE_OPTIONS = [
   "Just researching",
 ];
 
-export const CONDITION_OPTIONS = ["New", "Used", "Certified", "Either"];
+export const CONDITION_OPTIONS = ["New", "Used", "Either"];
 
 export const PAYMENT_OPTIONS = ["Finance", "Lease", "Cash", "Not sure"];
 
@@ -134,15 +169,16 @@ export const PREFERENCE_KINDS: {
   icon: IconName;
   color: string;
 }[] = [
-  { kind: "body", title: "Body style", hint: "SUV, truck, sedan…", icon: "car-sport-outline", color: "#0060F8" },
-  { kind: "budget", title: "Price range", hint: "Min and max you're comfortable with", icon: "cash-outline", color: "#F87000" },
+  { kind: "budget", title: "Price range", hint: "Min and max you're comfortable paying", icon: "cash-outline", color: "#F87000" },
+  { kind: "payment", title: "Monthly payment", hint: "What you can do each month", icon: "card-outline", color: "#0060F8" },
   { kind: "mileage", title: "Kilometres", hint: "How many kilometres is too many", icon: "speedometer-outline", color: "#0047C2" },
+  { kind: "custom", title: "Tags", hint: "AWD, 7 seats, hybrid — applies to every interest", icon: "pricetag-outline", color: "#3B82F6" },
+  { kind: "body", title: "Body style", hint: "If you are not sure of a model", icon: "car-sport-outline", color: "#0060F8" },
   { kind: "location", title: "Location", hint: "City or area you'll buy in", icon: "location-outline", color: "#0A1B4A" },
-  { kind: "custom", title: "Something else", hint: "AWD, fuel type, seats…", icon: "add-circle-outline", color: "#3B82F6" },
 ];
 
 export function preferenceMeta(kind: PreferenceKind) {
-  return PREFERENCE_KINDS.find((item) => item.kind === kind) ?? PREFERENCE_KINDS[4];
+  return PREFERENCE_KINDS.find((item) => item.kind === kind) ?? PREFERENCE_KINDS[3];
 }
 
 function compactMoney(value: number) {
@@ -179,6 +215,13 @@ export function formatPreference(pref: BuyerPreference) {
     if (pref.maxPrice != null) return `Under ${compactMoney(pref.maxPrice)}`;
     if (pref.minPrice != null) return `${compactMoney(pref.minPrice)}+`;
   }
+  if (pref.kind === "payment") {
+    if (pref.minPayment != null && pref.maxPayment != null) {
+      return `${compactMoney(pref.minPayment)} – ${compactMoney(pref.maxPayment)} /mo`;
+    }
+    if (pref.maxPayment != null) return `Under ${compactMoney(pref.maxPayment)} /mo`;
+    if (pref.minPayment != null) return `${compactMoney(pref.minPayment)}+ /mo`;
+  }
   if (pref.kind === "mileage") {
     const { min, max } = odometerRange(pref);
     if (min != null && max != null) {
@@ -197,6 +240,11 @@ export function formatPreference(pref: BuyerPreference) {
 
 export function hasDiscoverableLocation(profile: Pick<BuyerProfile, "lat" | "lng" | "geohash">) {
   return profile.lat != null && profile.lng != null && !!profile.geohash;
+}
+
+export function isUnderConnectionCap(profile: Pick<BuyerProfile, "connectionLimit">, activeCount: number) {
+  if (profile.connectionLimit == null || profile.connectionLimit < 0) return true;
+  return activeCount < profile.connectionLimit;
 }
 
 export type SetupRequirement = {
@@ -220,12 +268,16 @@ export function missingToBeFound(profile: BuyerProfile): SetupRequirement[] {
   return missing;
 }
 
-export function isDiscoverable(profile: BuyerProfile) {
-  return missingToBeFound(profile).length === 0;
+export function isDiscoverable(profile: BuyerProfile, activeConnectionCount = 0) {
+  return missingToBeFound(profile).length === 0 && isUnderConnectionCap(profile, activeConnectionCount);
+}
+
+export function isProfileLive(profile: BuyerProfile, activeConnectionCount = 0) {
+  return isDiscoverable(profile, activeConnectionCount);
 }
 
 export function interestTitle(interest: VehicleInterest) {
-  return `${interest.make} ${interest.model}`.trim();
+  return [interest.make, interest.model, interest.trim].filter(Boolean).join(" ").trim();
 }
 
 export function interestMeta(interest: VehicleInterest) {
@@ -237,7 +289,7 @@ export function interestMeta(interest: VehicleInterest) {
         : interest.yearMax
           ? `Up to ${interest.yearMax}`
           : null;
-  return [years, interest.bodyStyle].filter(Boolean).join(" • ");
+  return [years, interest.condition, interest.model ? null : interest.bodyStyle].filter(Boolean).join(" • ");
 }
 
 export const INTEREST_COLORS = [

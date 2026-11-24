@@ -1,6 +1,9 @@
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { colors, fonts } from "@/constants/theme";
-import { getOfferedVehicle, priceLabel, type OfferedVehicle } from "@/lib/vehicles";
+import { useAuth } from "@/lib/auth";
+import { getOfferedVehicle, markBuyerVehicleInterest, priceLabel, vehiclePhotoSource, type OfferedVehicle, type VehiclePhoto } from "@/lib/vehicles";
+import { db } from "@/lib/firebase";
+import { doc, getDoc } from "firebase/firestore";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -8,6 +11,7 @@ import {
   Animated,
   Dimensions,
   Easing,
+  ActivityIndicator,
   Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -25,8 +29,8 @@ export type VehicleAd = {
   title: string;
   priceLabel: string;
   detail?: string;
-  photo?: string;
-  photos?: string[];
+  photo?: VehiclePhoto;
+  photos?: VehiclePhoto[];
   make?: string;
   model?: string;
   year?: string;
@@ -63,24 +67,54 @@ const SHEET_TRAVEL = Dimensions.get("window").height;
 export function VehicleAdModal({
   ad,
   onClose,
+  showInterest = false,
 }: {
   ad: VehicleAd | null;
   onClose: () => void;
+  showInterest?: boolean;
 }) {
   const insets = useSafeAreaInsets();
+  const { user, guest } = useAuth();
+  const [savingInterest, setSavingInterest] = useState(false);
+  const [interestError, setInterestError] = useState("");
   const progress = useRef(new Animated.Value(0)).current;
   const closing = useRef(false);
   const [sheetWidth, setSheetWidth] = useState(Dimensions.get("window").width);
   const [page, setPage] = useState(0);
   const [live, setLive] = useState<OfferedVehicle | null>(null);
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [storeName, setStoreName] = useState("");
 
   useEffect(() => {
     setPage(0);
     setLive(null);
-    if (!ad?.vehicleId) return;
+    setInterestError("");
+    if (!ad?.vehicleId || ad.vehicleId.startsWith("guest-")) return;
     getOfferedVehicle(ad.vehicleId).then(setLive).catch(() => setLive(null));
   }, [ad?.vehicleId]);
+
+  useEffect(() => {
+    const dealershipId = live?.dealershipId;
+    const stored = live?.dealershipName?.trim() || "";
+    const person = live?.sellerName?.trim() || "";
+    if (stored && stored.toLowerCase() !== person.toLowerCase()) {
+      setStoreName(stored);
+    } else {
+      setStoreName("");
+    }
+    if (!dealershipId || dealershipId.startsWith("guest-") || dealershipId.startsWith("demo-")) return;
+    let cancelled = false;
+    getDoc(doc(db, "sellers", dealershipId))
+      .then((snap) => {
+        if (cancelled) return;
+        const name = snap.data()?.name;
+        if (typeof name === "string" && name.trim()) setStoreName(name.trim());
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [live?.dealershipId, live?.dealershipName, live?.sellerName]);
 
   useEffect(() => {
     if (!ad) return;
@@ -112,12 +146,16 @@ export function VehicleAdModal({
   const title = live?.title || ad?.title || "Vehicle";
   const price = live ? priceLabel(live.price) : ad?.priceLabel;
   const dealer = live?.dealer || ad?.dealer;
+  const salesperson = live?.sellerName?.trim() || "";
+  const dealership =
+    storeName && storeName.toLowerCase() !== salesperson.toLowerCase()
+      ? storeName
+      : "";
+  const listedBy = [salesperson, dealership].filter(Boolean).join(" · ") || dealer;
   const year = live?.year || ad?.year;
   const make = live?.make || ad?.make;
   const model = live?.model || ad?.model;
-  const km = live?.km ?? ad?.km;
   const body = live?.bodyStyle || ad?.bodyStyle;
-  const detail = [km != null ? `${km.toLocaleString()} km` : "", body, year].filter(Boolean).join(" • ") || ad?.detail;
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     setPage(Math.round(event.nativeEvent.contentOffset.x / Math.max(sheetWidth, 1)));
@@ -162,12 +200,12 @@ export function VehicleAdModal({
                 >
                   {photos.map((uri, index) => (
                     <TouchableOpacity
-                      key={uri}
+                      key={`${index}`}
                       activeOpacity={0.92}
                       onPress={() => setLightbox(index)}
                     >
                       <Image
-                        source={{ uri }}
+                        source={vehiclePhotoSource(uri)}
                         style={[styles.hero, { width: sheetWidth }]}
                         contentFit="contain"
                       />
@@ -177,7 +215,7 @@ export function VehicleAdModal({
                 {photos.length > 1 ? (
                   <View style={styles.dots}>
                     {photos.map((uri, index) => (
-                      <View key={uri} style={[styles.dot, index === page && styles.dotOn]} />
+                      <View key={`${index}`} style={[styles.dot, index === page && styles.dotOn]} />
                     ))}
                   </View>
                 ) : null}
@@ -188,7 +226,6 @@ export function VehicleAdModal({
             <View style={styles.body}>
               {price ? <Text style={styles.price}>{price}</Text> : null}
               <Text style={styles.title}>{title}</Text>
-              {detail ? <Text style={styles.detail}>{detail}</Text> : null}
               <View style={styles.facts}>
                 {make ? (
                   <View style={styles.fact}>
@@ -217,8 +254,60 @@ export function VehicleAdModal({
               </View>
               <View style={styles.seller}>
                 <Text style={styles.factLabel}>Listed by</Text>
-                <Text style={styles.sellerName}>{dealer}</Text>
+                <Text style={styles.sellerName}>{listedBy}</Text>
               </View>
+              {showInterest && ad?.vehicleId && !ad.vehicleId.startsWith("guest-") && user && !guest ? (
+                <>
+                  <TouchableOpacity
+                    style={[styles.interestBtn, (live?.interestedBuyerIds || []).includes(user.uid) && styles.interestBtnOn]}
+                    disabled={savingInterest || !live?.sellerId || (live?.interestedBuyerIds || []).includes(user.uid)}
+                    onPress={async () => {
+                      if (!ad.vehicleId || savingInterest) return;
+                      if ((live?.interestedBuyerIds || []).includes(user.uid)) return;
+                      const sellerId = live?.sellerId;
+                      if (!sellerId) {
+                        setInterestError("This listing is missing a dealership.");
+                        return;
+                      }
+                      setSavingInterest(true);
+                      setInterestError("");
+                      try {
+                        await markBuyerVehicleInterest({
+                          vehicleId: ad.vehicleId,
+                          buyerId: user.uid,
+                          title: title,
+                          photo: live?.photo || ad.photo,
+                          sellerId,
+                          dealershipId: live?.dealershipId,
+                        });
+                        setLive((prev) =>
+                          prev
+                            ? { ...prev, interestedBuyerIds: [...new Set([...(prev.interestedBuyerIds || []), user.uid])] }
+                            : prev
+                        );
+                      } catch {
+                        setInterestError("Couldn’t save your interest. Try again.");
+                      } finally {
+                        setSavingInterest(false);
+                      }
+                    }}
+                  >
+                    {savingInterest ? (
+                      <ActivityIndicator color={(live?.interestedBuyerIds || []).includes(user.uid) ? colors.brandInk : colors.onBrand} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.interestText,
+                          (live?.interestedBuyerIds || []).includes(user.uid) && styles.interestTextOn,
+                        ]}
+                      >
+                        {(live?.interestedBuyerIds || []).includes(user.uid) ? "Interest sent" : "I’m Interested"}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                  {interestError ? <Text style={styles.interestError}>{interestError}</Text> : null}
+                </>
+              ) : null}
             </View>
           </ScrollView>
         </Animated.View>
@@ -273,7 +362,6 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8 },
   price: { color: colors.text, fontFamily: fonts.display, fontSize: 28 },
   title: { color: colors.text, fontFamily: fonts.displaySemi, fontSize: 20, marginTop: 4 },
-  detail: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 14, marginTop: 6 },
   facts: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 16 },
   fact: {
     backgroundColor: colors.surface,
@@ -296,4 +384,22 @@ const styles = StyleSheet.create({
     borderColor: colors.washStrong,
   },
   sellerName: { color: colors.brand, fontFamily: fonts.semibold, fontSize: 16, marginTop: 4 },
+  interestBtn: {
+    marginTop: 16,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: colors.brand,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  interestBtnOn: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.brand },
+  interestText: { color: colors.onBrand, fontFamily: fonts.semibold, fontSize: 16 },
+  interestTextOn: { color: colors.brandInk },
+  interestError: {
+    marginTop: 8,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.red,
+    textAlign: "center",
+  },
 });

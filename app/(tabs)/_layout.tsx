@@ -1,15 +1,19 @@
 import { AppTabBar } from "@/components/AppTabBar";
-import { useAuth } from "@/lib/auth";
+import { peekBudgetSetup, peekGuest, useAuth } from "@/lib/auth";
 import { Redirect, Tabs } from "expo-router";
 
 export default function TabsLayout() {
-  const { user, ready } = useAuth();
+  const { user, guest, ready, needsBudgetSetup } = useAuth();
 
   if (!ready) {
     return null;
   }
 
-  if (!user) {
+  if (user && (needsBudgetSetup || peekBudgetSetup())) {
+    return <Redirect href="/setup-budget" />;
+  }
+
+  if (!user && !guest && !peekGuest()) {
     return <Redirect href="/onboarding" />;
   }
 

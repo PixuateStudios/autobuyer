@@ -3,16 +3,26 @@ import { VehicleAdModal, type VehicleAd } from "@/components/VehicleAdModal";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
 import { useCall } from "@/lib/calling";
-import { listenMessages, sendChatImage, sendEncryptedMessage, useChat, type ChatMessage } from "@/lib/chat";
+import {
+  isMuted,
+  listenMessages,
+  sendChatImage,
+  sendEncryptedMessage,
+  useChat,
+  type ChatMessage,
+} from "@/lib/chat";
+import { GUEST_MESSAGES, GUEST_UID } from "@/lib/guest";
 import { decryptText } from "@/lib/crypto";
 import { db } from "@/lib/firebase";
+import { vehiclePhotoSource } from "@/lib/vehicles";
 import { pickImage, uploadChatImage } from "@/lib/media";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { doc, getDoc } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -23,14 +33,17 @@ import {
   TextInput,
   TouchableOpacity,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export default function ChatThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
-  const { conversations, convKeyFor, otherName } = useChat();
+  const { user, guest } = useAuth();
+  const { conversations, convKeyFor, otherName, muteConversation, unmuteConversation, deleteConversation, markMutedSeen } =
+    useChat();
   const { startCall } = useCall();
   const [rows, setRows] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -39,23 +52,46 @@ export default function ChatThreadScreen() {
   const [busy, setBusy] = useState(false);
   const [ad, setAd] = useState<VehicleAd | null>(null);
   const [lightbox, setLightbox] = useState<{ uris: string[]; index: number } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [messagesReady, setMessagesReady] = useState(false);
+  const threadRef = useRef<ScrollView>(null);
+  const stickToBottom = useRef(true);
 
+  const myUid = user?.uid ?? (guest ? GUEST_UID : "");
   const conv = conversations.find((item) => item.id === id);
   const convKey = conv ? convKeyFor(conv) : null;
-  const title = user && conv ? otherName(conv, user.uid) : "Dealership";
-  const peerId = conv?.users.find((uid) => uid !== user?.uid);
+  const title = conv && myUid ? otherName(conv, myUid) : "Dealership";
+  const peerId = conv?.users.find((uid) => uid !== myUid);
+  const mutedThread = !!(conv && myUid && isMuted(conv, myUid));
 
   useEffect(() => {
-    if (!id || !user) return;
-    return listenMessages(id, user.uid, setRows);
-  }, [id, user]);
-
-  useEffect(() => {
-    if (!peerId) return;
-    getDoc(doc(db, "users", peerId)).then((snap) => {
-      setPeerToken(snap.data()?.expoPushToken);
+    if (!id) return;
+    if (guest) {
+      setRows(GUEST_MESSAGES[id] ?? []);
+      setMessagesReady(true);
+      return;
+    }
+    if (!user) return;
+    setMessagesReady(false);
+    return listenMessages(id, user.uid, (next) => {
+      setRows(next);
+      setMessagesReady(true);
     });
-  }, [peerId]);
+  }, [guest, id, user]);
+
+  useEffect(() => {
+    if (guest || !id || !mutedThread) return;
+    void markMutedSeen(id);
+  }, [guest, id, markMutedSeen, mutedThread]);
+
+  useEffect(() => {
+    if (guest || !peerId) return;
+    getDoc(doc(db, "users", peerId))
+      .then((snap) => {
+        setPeerToken(snap.data()?.expoPushToken);
+      })
+      .catch(() => undefined);
+  }, [guest, peerId]);
 
   const decrypted = useMemo(() => {
     return rows.map((row) => {
@@ -80,9 +116,11 @@ export default function ChatThreadScreen() {
   }, null)?.vehicle;
 
   const onSend = async () => {
+    if (guest) return;
     const text = draft.trim();
     if (!text || !user || !id || !convKey) return;
     setDraft("");
+    stickToBottom.current = true;
     await sendEncryptedMessage({
       conversationId: id,
       senderId: user.uid,
@@ -93,7 +131,7 @@ export default function ChatThreadScreen() {
   };
 
   async function onAttachPhoto() {
-    if (!user || !id) return;
+    if (guest || !user || !id) return;
     const uri = await pickImage({ square: false });
     if (!uri) return;
     setBusy(true);
@@ -119,26 +157,103 @@ export default function ChatThreadScreen() {
           <Ionicons name="chevron-back" size={24} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title} numberOfLines={1}>{title}</Text>
-        <TouchableOpacity
-          style={styles.callBtn}
-          onPress={() => {
-            if (!peerId || !id) return;
-            startCall({
-              calleeId: peerId,
-              calleeName: title,
-              conversationId: id,
-              calleePushToken: peerToken,
-            });
-          }}
-        >
-          <Ionicons name="call-outline" size={20} color={colors.brandInk} />
-        </TouchableOpacity>
+        <View style={styles.headerActions}>
+          {guest || !id ? (
+            <>
+              <View style={styles.headerBtn} />
+              <View style={styles.headerBtn} />
+            </>
+          ) : (
+            <>
+              <TouchableOpacity style={styles.headerBtn} onPress={() => setMenuOpen(true)} activeOpacity={0.75}>
+                <Ionicons
+                  name={mutedThread ? "notifications-off-outline" : "notifications-outline"}
+                  size={20}
+                  color={colors.brandInk}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.headerBtn}
+                activeOpacity={0.75}
+                onPress={() => {
+                  if (!peerId) return;
+                  startCall({
+                    calleeId: peerId,
+                    calleeName: title,
+                    conversationId: id,
+                    calleePushToken: peerToken,
+                  });
+                }}
+              >
+                <Ionicons name="call-outline" size={18} color={colors.brandInk} />
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
       </View>
+
+      {menuOpen && id && !guest ? (
+        <Pressable style={styles.menuScrim} onPress={() => setMenuOpen(false)}>
+          <Pressable style={styles.confirmCard} onPress={() => undefined}>
+            {mutedThread ? (
+              <>
+                <Text style={styles.confirmTitle}>This chat is muted</Text>
+                <Text style={styles.confirmBody}>
+                  {title} stays hidden for 24 hours, then this connection is deleted. Unmute to keep chatting.
+                </Text>
+                <TouchableOpacity
+                  style={styles.confirmPrimary}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    void unmuteConversation(id);
+                  }}
+                >
+                  <Text style={styles.confirmPrimaryLabel}>Unmute</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.confirmGhost}
+                  onPress={async () => {
+                    setMenuOpen(false);
+                    await deleteConversation(id);
+                    router.back();
+                  }}
+                >
+                  <Text style={styles.confirmDanger}>Delete now</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.confirmGhost} onPress={() => setMenuOpen(false)}>
+                  <Text style={styles.confirmCancel}>Not now</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.confirmTitle}>Mute {title}?</Text>
+                <Text style={styles.confirmBody}>
+                  Are you sure you would like to mute this dealership? They’ll move to Muted for 24 hours, then the
+                  connection is deleted.
+                </Text>
+                <TouchableOpacity
+                  style={styles.confirmPrimary}
+                  onPress={() => {
+                    setMenuOpen(false);
+                    void muteConversation(id);
+                  }}
+                >
+                  <Text style={styles.confirmPrimaryLabel}>Mute</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.confirmGhost} onPress={() => setMenuOpen(false)}>
+                  <Text style={styles.confirmCancel}>Cancel</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      ) : null}
+
       {listing ? (
         <TouchableOpacity style={styles.listingBar} onPress={() => setAd(listing)} activeOpacity={0.88}>
           {listing.photos?.[0] || listing.photo ? (
             <Image
-              source={{ uri: listing.photos?.[0] || listing.photo }}
+              source={vehiclePhotoSource((listing.photos?.[0] || listing.photo)!)}
               style={styles.listingThumb}
               contentFit="cover"
             />
@@ -160,9 +275,25 @@ export default function ChatThreadScreen() {
       ) : null}
 
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-        <ScrollView contentContainerStyle={styles.thread} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          ref={threadRef}
+          contentContainerStyle={styles.thread}
+          keyboardShouldPersistTaps="handled"
+          onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+            const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+            const fromBottom = contentSize.height - layoutMeasurement.height - contentOffset.y;
+            stickToBottom.current = fromBottom < 120;
+          }}
+          scrollEventThrottle={32}
+          onContentSizeChange={() => {
+            if (stickToBottom.current) threadRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {!messagesReady && !rows.length ? (
+            <ActivityIndicator style={{ marginTop: 28 }} color={colors.brand} />
+          ) : null}
           {decrypted.map((row) => {
-            const mine = row.senderId === user?.uid;
+            const mine = row.senderId === myUid;
             if (row.type === "vehicle" && row.vehicle) {
               const cover = row.vehicle.photos?.[0] || row.vehicle.photo;
               return (
@@ -173,7 +304,7 @@ export default function ChatThreadScreen() {
                   activeOpacity={0.88}
                 >
                   {cover ? (
-                    <Image source={{ uri: cover }} style={styles.offerPhoto} contentFit="cover" />
+                    <Image source={vehiclePhotoSource(cover)} style={styles.offerPhoto} contentFit="cover" />
                   ) : (
                     <View style={styles.offerPhoto} />
                   )}
@@ -230,19 +361,23 @@ export default function ChatThreadScreen() {
         ) : null}
 
         <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <TouchableOpacity style={styles.plus} disabled={busy} onPress={() => setAttachOpen((open) => !open)}>
+          <TouchableOpacity
+            style={styles.plus}
+            disabled={guest || busy}
+            onPress={() => setAttachOpen((open) => !open)}
+          >
             <Ionicons name={attachOpen ? "close" : "add"} size={22} color={colors.brandInk} />
           </TouchableOpacity>
           <TextInput
             style={styles.input}
             value={draft}
             onChangeText={setDraft}
-            placeholder={convKey ? "Message" : "Waiting for encryption keys…"}
-            editable={!!convKey}
-            onSubmitEditing={onSend}
+            placeholder={guest ? "Preview only" : convKey ? "Message" : "Waiting for encryption keys…"}
+            editable={!guest && !!convKey}
+            onSubmitEditing={guest ? undefined : onSend}
             returnKeyType="send"
           />
-          <TouchableOpacity style={styles.send} onPress={onSend} disabled={!convKey}>
+          <TouchableOpacity style={styles.send} onPress={onSend} disabled={guest || !convKey}>
             <Ionicons name="send" size={18} color={colors.onBrand} />
           </TouchableOpacity>
         </View>
@@ -281,13 +416,71 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: colors.text,
   },
-  callBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 16,
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  headerBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
     backgroundColor: colors.wash,
     alignItems: "center",
     justifyContent: "center",
+  },
+  menuScrim: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 20,
+    backgroundColor: "rgba(6,16,42,0.45)",
+    justifyContent: "center",
+    padding: 28,
+  },
+  confirmCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 22,
+    padding: 22,
+  },
+  confirmTitle: {
+    fontFamily: fonts.displaySemi,
+    fontSize: 20,
+    color: colors.text,
+  },
+  confirmBody: {
+    marginTop: 8,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    lineHeight: 22,
+    color: colors.textSecondary,
+  },
+  confirmPrimary: {
+    marginTop: 20,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: colors.brand,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmPrimaryLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 16,
+    color: colors.onBrand,
+  },
+  confirmGhost: {
+    marginTop: 8,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmCancel: {
+    fontFamily: fonts.semibold,
+    fontSize: 15,
+    color: colors.textSecondary,
+  },
+  confirmDanger: {
+    fontFamily: fonts.semibold,
+    fontSize: 15,
+    color: colors.red,
   },
   listingBar: {
     flexDirection: "row",

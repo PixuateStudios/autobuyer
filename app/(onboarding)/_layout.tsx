@@ -1,14 +1,15 @@
-import { useAuth } from "@/lib/auth";
+import { peekGuest, useAuth } from "@/lib/auth";
 import { Redirect, Stack } from "expo-router";
 
+
 export default function Layout() {
-  const { user, ready } = useAuth();
+  const { user, guest, ready } = useAuth();
 
   if (!ready) {
     return null;
   }
 
-  if (user) {
+  if (user || guest || peekGuest()) {
     return <Redirect href="/home" />;
   }
 

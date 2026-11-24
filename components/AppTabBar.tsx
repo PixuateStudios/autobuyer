@@ -78,10 +78,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderWidth: 1,
     borderColor: colors.washStrong,
-    shadowColor: colors.brandInk,
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.1,
-    shadowRadius: 20,
+    boxShadow: "0px 12px 20px rgba(10, 27, 74, 0.10)",
     elevation: 10,
   },
   tab: {

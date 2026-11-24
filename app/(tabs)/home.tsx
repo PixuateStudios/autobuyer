@@ -1,12 +1,15 @@
 import { TAB_BAR_HEIGHT } from "@/components/AppTabBar";
+import { GuestBanner } from "@/components/GuestBanner";
 import { HomeBanner } from "@/components/HomeBanner";
+import { InfoTip } from "@/components/InfoTip";
 import { VehicleAdModal, vehicleToAd, type VehicleAd } from "@/components/VehicleAdModal";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
 import { missingToBeFound } from "@/lib/buyer";
 import { useBuyer } from "@/lib/buyerProfile";
-import { useChat } from "@/lib/chat";
-import { listenRecentVehicles, type OfferedVehicle } from "@/lib/vehicles";
+import { conversationPreview, isMuted, useChat } from "@/lib/chat";
+import { GUEST_UID, GUEST_VEHICLES } from "@/lib/guest";
+import { listenRecentVehicles, vehiclePhotoSource, type OfferedVehicle } from "@/lib/vehicles";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
@@ -18,99 +21,112 @@ type ActivityItem = {
   id: string;
   title: string;
   subtitle: string;
+  icon: keyof typeof Ionicons.glyphMap;
   onPress?: () => void;
 };
 
-function timeAgo(ms: number) {
-  if (!ms) return "Just now";
-  const mins = Math.max(1, Math.round((Date.now() - ms) / 60000));
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  return `${days}d ago`;
-}
-
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, guest } = useAuth();
   const { profile } = useBuyer();
-  const { conversations, otherName } = useChat();
+  const { conversations, otherName, convKeyFor } = useChat();
   const [vehicles, setVehicles] = useState<OfferedVehicle[]>([]);
   const [ad, setAd] = useState<VehicleAd | null>(null);
+  const myUid = user?.uid ?? (guest ? GUEST_UID : "");
 
-  useEffect(
-    () =>
-      listenRecentVehicles(
-        profile.lat != null && profile.lng != null ? { lat: profile.lat, lng: profile.lng } : null,
-        setVehicles
-      ),
-    [profile.lat, profile.lng]
-  );
+  useEffect(() => {
+    if (guest) {
+      setVehicles(GUEST_VEHICLES);
+      return;
+    }
+    return listenRecentVehicles(
+      profile.lat != null && profile.lng != null ? { lat: profile.lat, lng: profile.lng } : null,
+      setVehicles,
+      myUid
+    );
+  }, [guest, myUid, profile.lat, profile.lng]);
 
   const toBeFound = useMemo(() => missingToBeFound(profile), [profile]);
 
   const activity = useMemo<ActivityItem[]>(() => {
     const items: ActivityItem[] = [];
-    if (user) {
-      conversations.slice(0, 4).forEach((conv) => {
-        items.push({
-          id: conv.id,
-          title: `Dealership reply · ${otherName(conv, user.uid)}`,
-          subtitle: conv.lastPreview || timeAgo(conv.lastMessageAt?.toMillis?.() ?? 0),
-          onPress: () => router.push({ pathname: "/chat/[id]", params: { id: conv.id } }),
+    if (myUid) {
+      conversations
+        .filter((conv) => !isMuted(conv, myUid))
+        .slice(0, 3)
+        .forEach((conv) => {
+          items.push({
+            id: conv.id,
+            title: otherName(conv, myUid),
+            subtitle: conversationPreview(conv, convKeyFor(conv)),
+            icon: "chatbubble-ellipses-outline",
+            onPress: () => router.push({ pathname: "/chat/[id]", params: { id: conv.id } }),
+          });
         });
-      });
+    }
+    if (guest) {
+      return items.slice(0, 3);
     }
     if (!profile.interests.length) {
       items.push({
         id: "add-interest",
         title: "Add a vehicle you want",
-        subtitle: "Dealerships browse buyer profiles — interests help you get found.",
+        subtitle: "Interests help dealerships find you.",
+        icon: "car-sport-outline",
         onPress: () => router.push("/interest-edit"),
       });
     }
-    if (toBeFound.length && (!profile.bio.trim() || !profile.timeline)) {
+    if (toBeFound.length && !profile.bio.trim()) {
       items.push({
         id: "finish-profile",
         title: "Finish your buyer profile",
-        subtitle: "Sellers look through a catalog of buyers. A complete profile gets noticed.",
+        subtitle: "A complete profile gets noticed.",
+        icon: "person-outline",
         onPress: () => router.push("/profile-edit"),
       });
     }
     if (!items.length) {
       items.push({
         id: "live",
-        title: toBeFound.length ? "Waiting on a few details" : "Your profile is live",
+        title: toBeFound.length ? "Waiting on a few details" : "You’re live",
         subtitle: toBeFound.length
-          ? "Dealerships will see you once the items above are done."
-          : "Dealerships will message you here when they have a fit.",
+          ? "Dealerships will see you once setup is done."
+          : "Dealerships will message when they have a fit.",
+        icon: toBeFound.length ? "time-outline" : "checkmark-circle-outline",
       });
     }
-    return items.slice(0, 4);
-  }, [conversations, otherName, profile.bio, profile.interests.length, profile.timeline, toBeFound.length, user]);
+    return items.slice(0, 3);
+  }, [conversations, convKeyFor, guest, myUid, otherName, profile.bio, profile.interests.length, toBeFound.length]);
 
   return (
     <View style={styles.screen}>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: TAB_BAR_HEIGHT + insets.bottom }}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: TAB_BAR_HEIGHT + insets.bottom + 8 },
+        ]}
       >
         <View style={styles.bannerBleed} />
         <HomeBanner />
 
         <View style={styles.body}>
-          {toBeFound.length ? (
+          <View style={styles.guestSlot}>
+            <GuestBanner />
+          </View>
+
+          {guest ? null : toBeFound.length ? (
             <View style={styles.setupCard}>
-              <Text style={styles.setupTitle}>Finish these so you can be found</Text>
-              {toBeFound.map((item, index) => (
+              <Text style={styles.setupKicker}>To be found</Text>
+              <Text style={styles.setupTitle}>Finish these so dealers can see you</Text>
+              {toBeFound.map((item) => (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.setupRow, index < toBeFound.length - 1 && styles.setupDivider]}
+                  style={styles.setupRow}
                   onPress={() => router.push(item.href)}
                   activeOpacity={0.75}
                 >
-                  <View style={styles.rowCopy}>
+                  <View style={styles.setupCopy}>
                     <Text style={styles.rowTitle}>{item.title}</Text>
                     <Text style={styles.rowDetail}>{item.hint}</Text>
                   </View>
@@ -120,28 +136,37 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
-          <Text style={[styles.sectionTitle, toBeFound.length ? { marginTop: 28 } : null]}>Activity</Text>
-          <View style={styles.cardList}>
+          <Text style={styles.sectionLabel}>Activity</Text>
+          <View style={styles.feed}>
             {activity.map((item, index) => (
               <TouchableOpacity
                 key={item.id}
-                style={[styles.row, index < activity.length - 1 && styles.rowDivider]}
+                style={[styles.feedRow, index === activity.length - 1 && styles.feedRowLast]}
                 onPress={item.onPress}
                 disabled={!item.onPress}
                 activeOpacity={item.onPress ? 0.7 : 1}
               >
+                <View style={styles.feedIcon}>
+                  <Ionicons name={item.icon} size={18} color={colors.brand} />
+                </View>
                 <View style={styles.rowCopy}>
                   <Text style={styles.rowTitle}>{item.title}</Text>
                   <Text style={styles.rowDetail} numberOfLines={2}>
                     {item.subtitle}
                   </Text>
                 </View>
+                {item.onPress ? <Ionicons name="chevron-forward" size={14} color={colors.textMuted} /> : null}
               </TouchableOpacity>
             ))}
           </View>
 
-          <Text style={[styles.sectionTitle, { marginTop: 28 }]}>Recently offered</Text>
-          <Text style={styles.sectionHint}>Offered in chat to buyers near you — not a public marketplace.</Text>
+          <View style={styles.sectionHead}>
+            <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Recently offered</Text>
+            <InfoTip
+              title="Recently offered"
+              body="When a dealership offers a vehicle in chat and that chat is deleted, the car can show up here for other buyers nearby. Tap I’m interested to flag that lead. The dealership can message you after they buy it."
+            />
+          </View>
           {vehicles.length ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.offerRow}>
               {vehicles.map((vehicle) => (
@@ -152,33 +177,33 @@ export default function HomeScreen() {
                   activeOpacity={0.85}
                 >
                   {vehicle.photo ? (
-                    <Image source={{ uri: vehicle.photo }} style={styles.offerPhoto} contentFit="cover" />
+                    <Image source={vehiclePhotoSource(vehicle.photo)} style={styles.offerPhoto} contentFit="cover" />
                   ) : (
                     <View style={styles.offerPhoto} />
                   )}
-                  <Text style={styles.offerTitle} numberOfLines={2}>
-                    {vehicle.title}
-                  </Text>
-                  <Text style={styles.offerMeta} numberOfLines={1}>
-                    {[vehicle.priceLabel, vehicle.detail].filter(Boolean).join(" • ")}
-                  </Text>
-                  <Text style={styles.offerDealer} numberOfLines={1}>
-                    {vehicle.dealer}
-                  </Text>
+                  <View style={styles.offerCopy}>
+                    <Text style={styles.offerTitle} numberOfLines={2}>
+                      {vehicle.title}
+                    </Text>
+                    <Text style={styles.offerMeta} numberOfLines={1}>
+                      {[vehicle.priceLabel, vehicle.detail].filter(Boolean).join(" · ")}
+                    </Text>
+                    <Text style={styles.offerDealer} numberOfLines={1}>
+                      {vehicle.dealer}
+                    </Text>
+                  </View>
                 </TouchableOpacity>
               ))}
             </ScrollView>
           ) : (
             <View style={styles.emptyCard}>
-              <Text style={styles.rowTitle}>No offers yet</Text>
-              <Text style={styles.emptyCopy}>
-                When a dealership offers a vehicle to someone near you, it will land here.
-              </Text>
+              <Text style={styles.rowTitle}>No offers nearby yet</Text>
+              <Text style={styles.emptyCopy}>When a dealership offers a vehicle to someone near you, it will land here.</Text>
             </View>
           )}
         </View>
       </ScrollView>
-      <VehicleAdModal ad={ad} onClose={() => setAd(null)} />
+      <VehicleAdModal ad={ad} showInterest onClose={() => setAd(null)} />
     </View>
   );
 }
@@ -189,27 +214,44 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   bannerBleed: {
-    height: 420,
-    marginTop: -420,
-    backgroundColor: "#06102A",
+    height: 800,
+    marginTop: -800,
+    backgroundColor: "#08498B",
+  },
+  scrollContent: {
+    flexGrow: 1,
+    backgroundColor: colors.background,
   },
   body: {
+    flexGrow: 1,
     paddingHorizontal: 20,
-    paddingTop: 28,
+    paddingTop: 22,
+    backgroundColor: colors.background,
+  },
+  guestSlot: {
+    marginHorizontal: -20,
+    marginBottom: 4,
   },
   setupCard: {
-    borderRadius: 22,
+    marginBottom: 8,
+    borderRadius: 20,
     backgroundColor: colors.surface,
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     paddingTop: 16,
-    paddingBottom: 6,
-    borderWidth: 1,
-    borderColor: colors.washStrong,
+    paddingBottom: 8,
+  },
+  setupKicker: {
+    fontFamily: fonts.semibold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+    color: colors.brand,
   },
   setupTitle: {
-    marginBottom: 8,
+    marginTop: 4,
+    marginBottom: 4,
     fontFamily: fonts.displaySemi,
-    fontSize: 18,
+    fontSize: 17,
     color: colors.text,
   },
   setupRow: {
@@ -218,39 +260,48 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     gap: 12,
   },
-  setupDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.wash,
+  setupCopy: {
+    flex: 1,
   },
-  sectionTitle: {
-    fontFamily: fonts.displaySemi,
-    fontSize: 20,
-    color: colors.text,
-    marginBottom: 12,
-  },
-  sectionHint: {
-    marginTop: -6,
-    marginBottom: 12,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    color: colors.textMuted,
-  },
-  cardList: {
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: colors.washStrong,
-  },
-  row: {
+  sectionHead: {
+    marginTop: 28,
+    marginBottom: 14,
     flexDirection: "row",
     alignItems: "center",
+    gap: 6,
+  },
+  sectionLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 12,
+    letterSpacing: 0.7,
+    textTransform: "uppercase",
+    color: colors.textMuted,
+    marginBottom: 12,
+  },
+  feed: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    overflow: "hidden",
+  },
+  feedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
     paddingVertical: 14,
     gap: 12,
-  },
-  rowDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.wash,
+    borderBottomColor: colors.border,
+  },
+  feedRowLast: {
+    borderBottomWidth: 0,
+  },
+  feedIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.wash,
+    alignItems: "center",
+    justifyContent: "center",
   },
   rowCopy: {
     flex: 1,
@@ -261,9 +312,10 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   rowDetail: {
-    marginTop: 2,
+    marginTop: 3,
     fontFamily: fonts.regular,
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     color: colors.textMuted,
   },
   offerRow: {
@@ -271,27 +323,29 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   offerCard: {
-    width: 196,
+    width: 188,
     backgroundColor: colors.surface,
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.washStrong,
-    padding: 10,
+    overflow: "hidden",
   },
   offerPhoto: {
     width: "100%",
-    height: 110,
-    borderRadius: 14,
+    height: 124,
     backgroundColor: colors.wash,
   },
+  offerCopy: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+  },
   offerTitle: {
-    marginTop: 10,
     fontFamily: fonts.semibold,
     fontSize: 14,
+    lineHeight: 18,
     color: colors.text,
   },
   offerMeta: {
-    marginTop: 3,
+    marginTop: 4,
     fontFamily: fonts.regular,
     fontSize: 12,
     color: colors.textSecondary,
@@ -304,8 +358,6 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.washStrong,
     backgroundColor: colors.surface,
     padding: 18,
   },

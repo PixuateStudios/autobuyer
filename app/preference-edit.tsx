@@ -1,9 +1,12 @@
 import { FormScaffold, formStyles } from "@/components/FormScaffold";
+import { GuestGate } from "@/components/GuestGate";
 import { LocationSearch } from "@/components/LocationSearch";
 import { colors, fonts } from "@/constants/theme";
+import { InfoTip } from "@/components/InfoTip";
 import {
   BODY_STYLES,
   formatPreference,
+  INTEREST_TAG_SUGGESTIONS,
   newId,
   PREFERENCE_KINDS,
   preferenceMeta,
@@ -32,7 +35,7 @@ function parseNumber(value: string) {
 
 export default function PreferenceEditScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { profile, upsertPreference, removePreference } = useBuyer();
+  const { profile, upsertPreference, removePreference, saveProfile } = useBuyer();
   const existing = useMemo(
     () => profile.preferences.find((item) => item.id === id),
     [id, profile.preferences]
@@ -51,10 +54,14 @@ export default function PreferenceEditScreen() {
   const [city, setCity] = useState(existing?.city ?? profile.location);
   const [nearby, setNearby] = useState(existing?.nearby ?? true);
   const [customValue, setCustomValue] = useState(existing?.customValue ?? "");
+  const [minPayment, setMinPayment] = useState(existing?.minPayment != null ? String(existing.minPayment) : "");
+  const [maxPayment, setMaxPayment] = useState(existing?.maxPayment != null ? String(existing.maxPayment) : "");
+  const [tags, setTags] = useState<string[]>(profile.filterTags ?? []);
+  const [tagDraft, setTagDraft] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const title = existing ? "Edit preference" : "Add preference";
+  const title = existing ? "Edit filter" : "Advanced Filters";
 
   const buildPreference = (): BuyerPreference | null => {
     if (!kind) return null;
@@ -65,6 +72,8 @@ export default function PreferenceEditScreen() {
       bodyStyle: bodyStyle.trim() || undefined,
       minPrice: parseNumber(minPrice),
       maxPrice: parseNumber(maxPrice),
+      minPayment: parseNumber(minPayment),
+      maxPayment: parseNumber(maxPayment),
       minKm: parseNumber(minKm),
       maxKm: parseNumber(maxKm),
       minMiles: undefined,
@@ -91,6 +100,10 @@ export default function PreferenceEditScreen() {
       setError("Add a minimum, maximum, or both.");
       return;
     }
+    if (kind === "payment" && pref.minPayment == null && pref.maxPayment == null) {
+      setError("Add a monthly minimum, maximum, or both.");
+      return;
+    }
     if (kind === "mileage" && pref.minKm == null && pref.maxKm == null) {
       setError("Add a kilometre cap or range.");
       return;
@@ -99,8 +112,17 @@ export default function PreferenceEditScreen() {
       setError("Add a city or area.");
       return;
     }
-    if (kind === "custom" && !pref.customValue) {
-      setError("Write the preference.");
+    if (kind === "custom") {
+      setBusy(true);
+      setError("");
+      try {
+        await saveProfile({ filterTags: tags });
+        router.back();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not save tags.");
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     pref.label = formatPreference(pref);
@@ -132,6 +154,7 @@ export default function PreferenceEditScreen() {
   };
 
   return (
+    <GuestGate>
     <FormScaffold
       title={title}
       onClose={() => router.back()}
@@ -152,8 +175,16 @@ export default function PreferenceEditScreen() {
     >
       {!kind ? (
         <View>
-          <Text style={styles.intro}>What should dealers know about what you want?</Text>
-          {PREFERENCE_KINDS.map((item) => (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 }}>
+            <Text style={[styles.intro, { marginBottom: 0, flex: 1 }]}>
+              Filters apply to every vehicle interest.
+            </Text>
+            <InfoTip
+              title="Advanced Filters"
+              body="Price, monthly payment, kilometres, and tags apply across all of your interests. Vehicle interests are the specific cars. Tags are extras like AWD or 7 seats."
+            />
+          </View>
+          {PREFERENCE_KINDS.filter((item) => item.kind !== "location").map((item) => (
             <TouchableOpacity key={item.kind} style={styles.kindRow} onPress={() => setKind(item.kind)} activeOpacity={0.8}>
               <View style={[styles.kindIcon, { backgroundColor: `${item.color}22` }]}>
                 <Ionicons name={item.icon} size={20} color={item.color} />
@@ -219,6 +250,28 @@ export default function PreferenceEditScreen() {
             </>
           ) : null}
 
+          {kind === "payment" ? (
+            <>
+              <View style={formStyles.row}>
+                <TextInput
+                  style={[formStyles.input, formStyles.flex]}
+                  value={minPayment}
+                  onChangeText={setMinPayment}
+                  keyboardType="number-pad"
+                  placeholder="Min $/mo"
+                />
+                <TextInput
+                  style={[formStyles.input, formStyles.flex]}
+                  value={maxPayment}
+                  onChangeText={setMaxPayment}
+                  keyboardType="number-pad"
+                  placeholder="Max $/mo"
+                />
+              </View>
+              <Text style={formStyles.hint}>Leave one blank for “under” or “and up”.</Text>
+            </>
+          ) : null}
+
           {kind === "mileage" ? (
             <>
               <View style={formStyles.row}>
@@ -265,13 +318,62 @@ export default function PreferenceEditScreen() {
 
           {kind === "custom" ? (
             <>
-              <Text style={formStyles.label}>Preference</Text>
-              <TextInput
-                style={formStyles.input}
-                value={customValue}
-                onChangeText={setCustomValue}
-                placeholder="AWD, 7 seats, hybrid…"
-              />
+              <View style={formStyles.chips}>
+                {INTEREST_TAG_SUGGESTIONS.map((tag) => {
+                  const on = tags.includes(tag);
+                  return (
+                    <TouchableOpacity
+                      key={tag}
+                      style={[formStyles.chip, on && formStyles.chipOn]}
+                      onPress={() => setTags(on ? tags.filter((item) => item !== tag) : [...tags, tag])}
+                    >
+                      <Text style={[formStyles.chipText, on && formStyles.chipTextOn]}>{tag}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+                {tags
+                  .filter((tag) => !INTEREST_TAG_SUGGESTIONS.includes(tag))
+                  .map((tag) => (
+                    <TouchableOpacity
+                      key={tag}
+                      style={[formStyles.chip, formStyles.chipOn]}
+                      onPress={() => setTags(tags.filter((item) => item !== tag))}
+                    >
+                      <Text style={[formStyles.chipText, formStyles.chipTextOn]}>{tag}</Text>
+                    </TouchableOpacity>
+                  ))}
+              </View>
+              <View style={[formStyles.row, { marginTop: 10, alignItems: "center" }]}>
+                <TextInput
+                  style={[formStyles.input, formStyles.flex]}
+                  value={tagDraft}
+                  onChangeText={setTagDraft}
+                  placeholder="Add your own"
+                  onSubmitEditing={() => {
+                    const next = tagDraft.trim();
+                    if (next && !tags.includes(next)) setTags([...tags, next]);
+                    setTagDraft("");
+                  }}
+                  returnKeyType="done"
+                />
+                <TouchableOpacity
+                  onPress={() => {
+                    const next = tagDraft.trim();
+                    if (next && !tags.includes(next)) setTags([...tags, next]);
+                    setTagDraft("");
+                  }}
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 14,
+                    backgroundColor: colors.primary,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Ionicons name="add" size={22} color="#fff" />
+                </TouchableOpacity>
+              </View>
             </>
           ) : null}
 
@@ -279,6 +381,7 @@ export default function PreferenceEditScreen() {
         </View>
       )}
     </FormScaffold>
+    </GuestGate>
   );
 }
 

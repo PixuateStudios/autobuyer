@@ -11,9 +11,14 @@ export const TAB_HEADER_PAD_TOP = 12;
 export const TAB_HEADER_PAD_X = 20;
 export const BRAND_LOGO_HEIGHT = 22;
 
-export function BrandLogo({ height = BRAND_LOGO_HEIGHT }: { height?: number }) {
+export function BrandLogo({ height = BRAND_LOGO_HEIGHT, tintColor }: { height?: number; tintColor?: string }) {
   return (
-    <Image source={LOGO} style={{ height, width: height * LOGO_RATIO }} contentFit="contain" />
+    <Image
+      source={LOGO}
+      style={{ height, width: height * LOGO_RATIO }}
+      contentFit="contain"
+      tintColor={tintColor}
+    />
   );
 }
 

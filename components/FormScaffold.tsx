@@ -1,8 +1,9 @@
 import { colors, fonts } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
-import { type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
-  KeyboardAvoidingView,
+  Dimensions,
+  Keyboard,
   Platform,
   ScrollView,
   StyleSheet,
@@ -21,9 +22,28 @@ type FormScaffoldProps = {
 
 export function FormScaffold({ title, onClose, children, footer }: FormScaffoldProps) {
   const insets = useSafeAreaInsets();
+  const [keyboardOverlap, setKeyboardOverlap] = useState(0);
+
+  // iOS sheets sit below the notch — use room for the grabber, not the status bar.
+  const topPad = Platform.OS === "ios" ? 20 : insets.top;
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      const windowHeight = Dimensions.get("window").height;
+      const overlap = windowHeight - event.endCoordinates.screenY;
+      setKeyboardOverlap(overlap > 0 ? overlap : 0);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOverlap(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   return (
-    <View style={[styles.screen, { paddingTop: Platform.OS === "ios" ? 18 : insets.top }]}>
+    <View style={[styles.screen, { paddingTop: topPad, paddingBottom: keyboardOverlap }]}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.iconBtn} onPress={onClose} activeOpacity={0.7}>
           <Ionicons name="close" size={24} color={colors.text} />
@@ -31,15 +51,21 @@ export function FormScaffold({ title, onClose, children, footer }: FormScaffoldP
         <Text style={styles.title}>{title}</Text>
         <View style={styles.iconBtn} />
       </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={styles.bodyWrap}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[styles.body, { paddingBottom: (footer ? 16 : 28) + insets.bottom }]}
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets={keyboardOverlap === 0}
+          contentContainerStyle={[styles.body, { paddingBottom: footer ? 24 : 40 + insets.bottom }]}
         >
           {children}
         </ScrollView>
-        {footer ? <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>{footer}</View> : null}
-      </KeyboardAvoidingView>
+        {footer ? (
+          <View style={[styles.footer, { paddingBottom: keyboardOverlap > 0 ? 12 : Math.max(insets.bottom, 16) }]}>
+            {footer}
+          </View>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -148,6 +174,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
+    paddingTop: 2,
     paddingBottom: 8,
   },
   iconBtn: {
@@ -163,8 +190,12 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: colors.text,
   },
+  bodyWrap: {
+    flex: 1,
+  },
   body: {
     paddingHorizontal: 20,
+    paddingTop: 8,
   },
   footer: {
     paddingHorizontal: 20,

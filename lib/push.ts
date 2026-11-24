@@ -1,23 +1,24 @@
 import Constants from "expo-constants";
 import * as Device from "expo-device";
-import * as Notifications from "expo-notifications";
+import * as Notifications from "@/lib/notifications";
 import { NativeModules, Platform } from "react-native";
-import { bindCallUuid, setupNativeCalling, showNativeIncoming } from "@/lib/nativeCall";
 import { reportError } from "@/lib/errors";
 import { db } from "@/lib/firebase";
 import { deleteField, doc, setDoc } from "firebase/firestore";
 
-Notifications.setNotificationHandler({
-  handleNotification: async (notification) => {
-    const isCall = notification.request.content.data?.type === "incoming-call";
-    return {
-      shouldShowBanner: !isCall,
-      shouldShowList: !isCall,
-      shouldPlaySound: !isCall,
-      shouldSetBadge: true,
-    };
-  },
-});
+if (Platform.OS !== "web") {
+  Notifications.setNotificationHandler({
+    handleNotification: async (notification) => {
+      const isCall = notification.request.content.data?.type === "incoming-call";
+      return {
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: isCall,
+        shouldSetBadge: true,
+      };
+    },
+  });
+}
 
 function voipApnsEnv() {
   const devClient = !!(NativeModules.EXDevMenu || NativeModules.EXDevLauncher);
@@ -72,9 +73,17 @@ export async function registerVoipToken(uid: string, devicePushToken?: string) {
         const callId = String(data?.callId || uuid);
         const name = String(data?.callerName || "Dealer");
         void (async () => {
-          await setupNativeCalling();
-          if (uuid && callId) bindCallUuid(callId, uuid);
-          if (callId) showNativeIncoming(callId, name, uuid || undefined);
+          if (callId) {
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title: `${name} is calling you`,
+                body: "Open Carloop to accept or decline.",
+                data: { type: "incoming-call", callId, callerName: name, nativeUuid: uuid },
+                sound: "default",
+              },
+              trigger: null,
+            });
+          }
           if (uuid) VoipPushNotification.onVoipNotificationCompleted(uuid);
         })();
       });
@@ -132,11 +141,11 @@ export async function registerPushToken(uid: string) {
         expoPushToken: token,
         devicePushToken: devicePushToken ?? null,
         pushPlatform: Platform.OS,
+        voipPushToken: deleteField(),
         updatedAt: new Date().toISOString(),
       },
       { merge: true }
     );
-    await registerVoipToken(uid, devicePushToken);
     return token;
   } catch (error) {
     reportError("Registering push token", error, { alert: false });
@@ -167,8 +176,8 @@ async function sendExpoCallPush(opts: {
     },
   };
   if (opts.visible) {
-    payload.title = opts.callerName;
-    payload.body = "Incoming call";
+    payload.title = `${opts.callerName} is calling you`;
+    payload.body = "Open Carloop to accept or decline.";
     payload.categoryId = "incoming-call";
   }
   const res = await fetch("https://exp.host/--/api/v2/push/send", {

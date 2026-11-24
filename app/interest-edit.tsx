@@ -1,8 +1,9 @@
 import { FormScaffold, formStyles } from "@/components/FormScaffold";
+import { GuestGate } from "@/components/GuestGate";
+import { InfoTip } from "@/components/InfoTip";
 import { colors } from "@/constants/theme";
-import { BODY_STYLES, INTEREST_TAG_SUGGESTIONS, newId, type VehicleInterest } from "@/lib/buyer";
+import { BODY_STYLES, CONDITION_OPTIONS, newId, type VehicleInterest } from "@/lib/buyer";
 import { useBuyer } from "@/lib/buyerProfile";
-import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import {
@@ -30,36 +31,36 @@ export default function InterestEditScreen() {
 
   const [make, setMake] = useState(existing?.make ?? "");
   const [model, setModel] = useState(existing?.model ?? "");
+  const [trim, setTrim] = useState(existing?.trim ?? "");
   const [yearMin, setYearMin] = useState(existing?.yearMin != null ? String(existing.yearMin) : "");
   const [yearMax, setYearMax] = useState(existing?.yearMax != null ? String(existing.yearMax) : "");
   const [bodyStyle, setBodyStyle] = useState(existing?.bodyStyle ?? "");
   const [color, setColor] = useState(existing?.color ?? "");
-  const [tags, setTags] = useState<string[]>(existing?.tags ?? []);
-  const [tagDraft, setTagDraft] = useState("");
+  const [condition, setCondition] = useState(existing?.condition ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const addTag = (value: string) => {
-    const next = value.trim();
-    if (!next || tags.includes(next)) return;
-    setTags([...tags, next]);
-    setTagDraft("");
-  };
+  const modelFilled = !!model.trim();
 
   const onSave = async () => {
-    if (!make.trim() || !model.trim()) {
-      setError("Make and model are required.");
+    if (!make.trim()) {
+      setError("Make is required.");
+      return;
+    }
+    if (!model.trim() && !bodyStyle.trim()) {
+      setError("Add a model, or pick a body style if you are not sure.");
       return;
     }
     const interest: VehicleInterest = {
       id: existing?.id ?? newId(),
       make: make.trim(),
       model: model.trim(),
+      trim: trim.trim() || undefined,
       yearMin: parseYear(yearMin),
       yearMax: parseYear(yearMax),
-      bodyStyle: bodyStyle.trim() || undefined,
+      bodyStyle: modelFilled ? undefined : bodyStyle.trim() || undefined,
       color: color.trim() || undefined,
-      tags,
+      condition: condition || undefined,
+      tags: [],
     };
     setBusy(true);
     setError("");
@@ -89,116 +90,109 @@ export default function InterestEditScreen() {
   };
 
   return (
-    <FormScaffold
-      title={existing ? "Edit interest" : "Vehicle interest"}
-      onClose={() => router.back()}
-      footer={
-        <View>
-          <TouchableOpacity style={formStyles.primaryBtn} onPress={onSave} disabled={busy}>
-            {busy ? <ActivityIndicator color={colors.onBrand} /> : <Text style={formStyles.primaryLabel}>Save</Text>}
-          </TouchableOpacity>
-          {existing ? (
-            <TouchableOpacity style={formStyles.dangerBtn} onPress={onDelete}>
-              <Text style={formStyles.dangerLabel}>Remove</Text>
+    <GuestGate>
+      <FormScaffold
+        title={existing ? "Edit interest" : "Vehicle interest"}
+        onClose={() => router.back()}
+        footer={
+          <View>
+            <TouchableOpacity style={formStyles.primaryBtn} onPress={onSave} disabled={busy}>
+              {busy ? <ActivityIndicator color={colors.onBrand} /> : <Text style={formStyles.primaryLabel}>Save</Text>}
             </TouchableOpacity>
-          ) : null}
+            {existing ? (
+              <TouchableOpacity style={formStyles.dangerBtn} onPress={onDelete}>
+                <Text style={formStyles.dangerLabel}>Remove</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        }
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 }}>
+          <Text style={[formStyles.label, { marginTop: 0, marginBottom: 0 }]}>Vehicle</Text>
+          <InfoTip
+            title="Vehicle interests"
+            body="Name the vehicles you want. If you are not sure of the model, leave it blank and use body style, color, and tags in Advanced Filters instead."
+          />
         </View>
-      }
-    >
-      <Text style={formStyles.label}>Make</Text>
-      <TextInput style={formStyles.input} value={make} onChangeText={setMake} placeholder="BMW" autoCapitalize="words" />
 
-      <Text style={formStyles.label}>Model</Text>
-      <TextInput style={formStyles.input} value={model} onChangeText={setModel} placeholder="X5" autoCapitalize="words" />
+        <Text style={formStyles.label}>Make</Text>
+        <TextInput style={formStyles.input} value={make} onChangeText={setMake} placeholder="BMW" autoCapitalize="words" />
 
-      <Text style={formStyles.label}>Years</Text>
-      <View style={formStyles.row}>
+        <Text style={formStyles.label}>Model</Text>
+        <TextInput style={formStyles.input} value={model} onChangeText={setModel} placeholder="X5" autoCapitalize="words" />
+
+        <Text style={formStyles.label}>Trim</Text>
+        <TextInput style={formStyles.input} value={trim} onChangeText={setTrim} placeholder="xDrive40i, optional" autoCapitalize="words" />
+
+        <Text style={formStyles.label}>New or used</Text>
+        <View style={formStyles.chips}>
+          {CONDITION_OPTIONS.map((option) => {
+            const on = condition === option;
+            return (
+              <TouchableOpacity
+                key={option}
+                style={[formStyles.chip, on && formStyles.chipOn]}
+                onPress={() => setCondition(on ? "" : option)}
+              >
+                <Text style={[formStyles.chipText, on && formStyles.chipTextOn]}>{option}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <Text style={formStyles.label}>Years</Text>
+        <View style={formStyles.row}>
+          <TextInput
+            style={[formStyles.input, formStyles.flex]}
+            value={yearMin}
+            onChangeText={setYearMin}
+            keyboardType="number-pad"
+            placeholder="From"
+          />
+          <TextInput
+            style={[formStyles.input, formStyles.flex]}
+            value={yearMax}
+            onChangeText={setYearMax}
+            keyboardType="number-pad"
+            placeholder="To"
+          />
+        </View>
+
+        <Text style={[formStyles.label, modelFilled && { color: colors.textMuted }]}>Body style</Text>
+        <View style={[formStyles.chips, modelFilled && { opacity: 0.4 }]}>
+          {BODY_STYLES.map((style) => {
+            const on = bodyStyle === style;
+            return (
+              <TouchableOpacity
+                key={style}
+                disabled={modelFilled}
+                style={[formStyles.chip, on && formStyles.chipOn]}
+                onPress={() => setBodyStyle(on ? "" : style)}
+              >
+                <Text style={[formStyles.chipText, on && formStyles.chipTextOn]}>{style}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        {modelFilled ? (
+          <Text style={formStyles.hint}>
+            Not sure what you&apos;re looking for? Leave model blank and put body style, color, and tags instead.
+          </Text>
+        ) : (
+          <Text style={formStyles.hint}>
+            Not sure of a model? Pick a body style, color, and tags in Advanced Filters.
+          </Text>
+        )}
+
+        <Text style={formStyles.label}>Color (optional)</Text>
         <TextInput
-          style={[formStyles.input, formStyles.flex]}
-          value={yearMin}
-          onChangeText={setYearMin}
-          keyboardType="number-pad"
-          placeholder="From"
+          style={formStyles.input}
+          value={color}
+          onChangeText={setColor}
+          placeholder="Any color, white, black…"
         />
-        <TextInput
-          style={[formStyles.input, formStyles.flex]}
-          value={yearMax}
-          onChangeText={setYearMax}
-          keyboardType="number-pad"
-          placeholder="To"
-        />
-      </View>
-
-      <Text style={formStyles.label}>Body style</Text>
-      <View style={formStyles.chips}>
-        {BODY_STYLES.map((style) => {
-          const on = bodyStyle === style;
-          return (
-            <TouchableOpacity
-              key={style}
-              style={[formStyles.chip, on && formStyles.chipOn]}
-              onPress={() => setBodyStyle(on ? "" : style)}
-            >
-              <Text style={[formStyles.chipText, on && formStyles.chipTextOn]}>{style}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <Text style={formStyles.label}>Color</Text>
-      <TextInput
-        style={formStyles.input}
-        value={color}
-        onChangeText={setColor}
-        placeholder="Any color, white, black…"
-      />
-
-      <Text style={formStyles.label}>Must-haves</Text>
-      <View style={formStyles.chips}>
-        {INTEREST_TAG_SUGGESTIONS.map((tag) => {
-          const on = tags.includes(tag);
-          return (
-            <TouchableOpacity
-              key={tag}
-              style={[formStyles.chip, on && formStyles.chipOn]}
-              onPress={() => setTags(on ? tags.filter((item) => item !== tag) : [...tags, tag])}
-            >
-              <Text style={[formStyles.chipText, on && formStyles.chipTextOn]}>{tag}</Text>
-            </TouchableOpacity>
-          );
-        })}
-        {tags
-          .filter((tag) => !INTEREST_TAG_SUGGESTIONS.includes(tag))
-          .map((tag) => (
-            <TouchableOpacity key={tag} style={[formStyles.chip, formStyles.chipOn]} onPress={() => setTags(tags.filter((item) => item !== tag))}>
-              <Text style={[formStyles.chipText, formStyles.chipTextOn]}>{tag}</Text>
-            </TouchableOpacity>
-          ))}
-      </View>
-      <View style={[formStyles.row, { marginTop: 10, alignItems: "center" }]}>
-        <TextInput
-          style={[formStyles.input, formStyles.flex]}
-          value={tagDraft}
-          onChangeText={setTagDraft}
-          placeholder="Add your own"
-          onSubmitEditing={() => addTag(tagDraft)}
-          returnKeyType="done"
-        />
-        <TouchableOpacity
-          onPress={() => addTag(tagDraft)}
-          style={{
-            width: 52,
-            height: 52,
-            borderRadius: 14,
-            backgroundColor: colors.primary,
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Ionicons name="add" size={22} color="#fff" />
-        </TouchableOpacity>
-      </View>
-      {error ? <Text style={formStyles.error}>{error}</Text> : null}
-    </FormScaffold>
+        {error ? <Text style={formStyles.error}>{error}</Text> : null}
+      </FormScaffold>
+    </GuestGate>
   );
 }

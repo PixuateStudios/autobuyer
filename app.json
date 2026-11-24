@@ -10,6 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "usesAppleSignIn": true,
       "bundleIdentifier": "com.autoquest.autobuyer",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -51,13 +52,14 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/icons/company/carloop.png",
           "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#0060F8"
+          "backgroundColor": "#F3F6FC"
         }
       ],
       "expo-secure-store",
+      "expo-apple-authentication",
       [
         "expo-notifications",
         {
@@ -80,6 +82,7 @@
       "reactCompiler": true
     },
     "extra": {
+      "googleWebClientId": "614539220236-mdnna1fctmpvcrlesp9m9mc3i6c87hqq.apps.googleusercontent.com",
       "router": {},
       "eas": {
         "projectId": "e99bc418-6009-49e7-b1f8-7fac4f78014b"
