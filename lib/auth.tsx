@@ -62,24 +62,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (next) => {
-      if (next) {
-        guestFlag = false;
-        await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
-        setGuest(false);
-        const pending = await AsyncStorage.getItem(SETUP_BUDGET_KEY);
-        setupFlag = pending === "1" || setupFlag;
-        setNeedsBudgetSetup(setupFlag);
-        setUser(next);
-      } else {
-        const stored = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
-        guestFlag = stored === "1" || guestFlag;
-        setGuest(guestFlag);
-        setupFlag = false;
-        setNeedsBudgetSetup(false);
-        setUser(null);
-      }
-      setReady(true);
+    let generation = 0;
+    const unsub = onAuthStateChanged(auth, (next) => {
+      const ticket = ++generation;
+      void (async () => {
+        if (next) {
+          guestFlag = false;
+          await AsyncStorage.removeItem(GUEST_STORAGE_KEY);
+          if (ticket !== generation) return;
+          setGuest(false);
+          const pending = await AsyncStorage.getItem(SETUP_BUDGET_KEY);
+          if (ticket !== generation) return;
+          setupFlag = pending === "1" || setupFlag;
+          setNeedsBudgetSetup(setupFlag);
+          setUser(next);
+        } else {
+          const stored = await AsyncStorage.getItem(GUEST_STORAGE_KEY);
+          if (ticket !== generation) return;
+          guestFlag = stored === "1";
+          setGuest(guestFlag);
+          setupFlag = false;
+          setNeedsBudgetSetup(false);
+          setUser(null);
+        }
+        if (ticket === generation) setReady(true);
+      })();
     });
     return unsub;
   }, []);

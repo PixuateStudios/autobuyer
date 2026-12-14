@@ -4,12 +4,9 @@ import { ScreenHeader, TabHeaderFrame } from "@/components/ScreenHeader";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
 import {
-  conversationPreview,
   isMuted,
   muteFor,
-  mutedHasUnseen,
   useChat,
-  type Conversation,
 } from "@/lib/chat";
 import { GUEST_UID, promptCreateAccount } from "@/lib/guest";
 import { Ionicons } from "@expo/vector-icons";
@@ -36,10 +33,6 @@ function avatarColor(name: string) {
   let hash = 0;
   for (let i = 0; i < name.length; i += 1) hash = name.charCodeAt(i) + ((hash << 5) - hash);
   return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
-function replyPreview(conv: Conversation, convKey: string | null) {
-  return conversationPreview(conv, convKey);
 }
 
 function chatTime(ms?: number) {
@@ -163,7 +156,7 @@ function InboxRow({
 export default function MessagesScreen() {
   const insets = useSafeAreaInsets();
   const { user, guest } = useAuth();
-  const { conversations, convKeyFor, loading, otherName, otherPhoto, muteConversation, unmuteConversation, deleteConversation } =
+  const { conversations, loading, otherName, otherPhoto, previewFor, isUnread, muteConversation, unmuteConversation, deleteConversation } =
     useChat();
   const openSwipe = useRef<SwipeableMethods | null>(null);
   const myUid = user?.uid ?? (guest ? GUEST_UID : "");
@@ -178,8 +171,6 @@ export default function MessagesScreen() {
     () => conversations.filter((conv) => myUid && isMuted(conv, myUid)),
     [conversations, myUid]
   );
-  const mutedDot = muted.some((conv) => mutedHasUnseen(conv, myUid));
-
   const source = tab === "chats" ? chats : muted;
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -201,10 +192,7 @@ export default function MessagesScreen() {
           <Text style={[styles.tabLabel, tab === "chats" && styles.tabLabelOn]}>Chats</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.tab, tab === "muted" && styles.tabOn]} onPress={() => setTab("muted")}>
-          <View style={styles.tabInner}>
-            <Text style={[styles.tabLabel, tab === "muted" && styles.tabLabelOn]}>Muted</Text>
-            {mutedDot ? <View style={styles.dot} /> : null}
-          </View>
+          <Text style={[styles.tabLabel, tab === "muted" && styles.tabLabelOn]}>Muted</Text>
         </TouchableOpacity>
       </View>
 
@@ -248,7 +236,7 @@ export default function MessagesScreen() {
             const name = myUid ? otherName(conv, myUid) : "Dealership";
             const photo = myUid ? otherPhoto(conv, myUid) : "";
             const mute = myUid ? muteFor(conv, myUid) : null;
-            const unseen = tab === "muted" ? mutedHasUnseen(conv, myUid) : guest && tab === "chats" && index === 0;
+            const unseen = isUnread(conv) || (guest && tab === "chats" && index === 0);
             const rowMuted = tab === "muted";
             return (
               <InboxRow
@@ -259,7 +247,7 @@ export default function MessagesScreen() {
                 muted={rowMuted}
                 showDivider={index < rows.length - 1}
                 time={rowMuted && mute ? remainingLabel(mute.expiresAt) : chatTime(conv.lastMessageAt?.toMillis?.())}
-                preview={replyPreview(conv, convKeyFor(conv))}
+                preview={previewFor(conv)}
                 onOpen={() => router.push({ pathname: "/chat/[id]", params: { id: conv.id } })}
                 onWillOpen={(row) => {
                   if (openSwipe.current && openSwipe.current !== row) openSwipe.current.close();
@@ -315,11 +303,6 @@ const styles = StyleSheet.create({
   tabOn: {
     backgroundColor: colors.surface,
   },
-  tabInner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
   tabLabel: {
     fontFamily: fonts.semibold,
     fontSize: 14,
@@ -327,12 +310,6 @@ const styles = StyleSheet.create({
   },
   tabLabelOn: {
     color: colors.text,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.brand,
   },
   searchWrap: {
     marginHorizontal: 16,

@@ -1,4 +1,5 @@
 import { reportError } from "@/lib/errors";
+import { notifySellerInterest } from "@/lib/push";
 import { db } from "@/lib/firebase";
 import { distanceKm } from "@/lib/geohash";
 import {
@@ -17,6 +18,8 @@ import {
   where,
   type Timestamp,
 } from "firebase/firestore";
+
+export const NEARBY_OFFER_KM = 80;
 
 export type VehiclePhoto = string | number;
 
@@ -39,6 +42,13 @@ export type OfferedVehicle = {
   year: string;
   km: number | null;
   bodyStyle: string;
+  condition?: string;
+  fuel?: string;
+  transmission?: string;
+  drivetrain?: string;
+  engine?: string;
+  seats?: string;
+  color?: string;
   price: number;
   lat: number | null;
   lng: number | null;
@@ -46,6 +56,8 @@ export type OfferedVehicle = {
   dealershipId: string;
   status: string;
   declinedByBuyerId?: string;
+  offeredToBuyerId?: string;
+  offeredConversationId?: string;
   interestedBuyerIds?: string[];
 };
 
@@ -68,7 +80,16 @@ function formatKm(value: unknown) {
 }
 
 function num(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value.replace(/[^0-9.]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function specText(data: Record<string, unknown>, key: string) {
+  return typeof data[key] === "string" ? data[key].trim() : "";
 }
 
 function parseVehicle(id: string, data: Record<string, unknown>): OfferedVehicle {
@@ -110,6 +131,13 @@ function parseVehicle(id: string, data: Record<string, unknown>): OfferedVehicle
     year,
     km,
     bodyStyle: body,
+    condition: specText(data, "condition"),
+    fuel: specText(data, "fuel"),
+    transmission: specText(data, "transmission"),
+    drivetrain: specText(data, "drivetrain"),
+    engine: specText(data, "engine"),
+    seats: specText(data, "seats"),
+    color: specText(data, "color"),
     price,
     lat: num(data.lat),
     lng: num(data.lng),
@@ -117,6 +145,8 @@ function parseVehicle(id: string, data: Record<string, unknown>): OfferedVehicle
     dealershipId: typeof data.dealershipId === "string" ? data.dealershipId : "",
     status: typeof data.status === "string" ? data.status : "",
     declinedByBuyerId: typeof data.declinedByBuyerId === "string" ? data.declinedByBuyerId : undefined,
+    offeredToBuyerId: typeof data.offeredToBuyerId === "string" ? data.offeredToBuyerId : undefined,
+    offeredConversationId: typeof data.offeredConversationId === "string" ? data.offeredConversationId : undefined,
     interestedBuyerIds: Array.isArray(data.interestedBuyerIds)
       ? data.interestedBuyerIds.filter((item): item is string => typeof item === "string")
       : [],
@@ -166,29 +196,94 @@ function toRows(
     .map((item) => parseVehicle(item.id, item.data));
 }
 
-export function listenRecentVehicles(
-  origin: { lat: number; lng: number } | null,
-  onRows: (rows: OfferedVehicle[]) => void,
-  excludeBuyerId?: string
-) {
-  const q = query(collection(db, "vehicles"), where("status", "==", "recently_offered"), limit(40));
+export type OfferBoards = {
+  toYou: OfferedVehicle[];
+  toOthers: OfferedVehicle[];
+};
 
-  return onSnapshot(
-    q,
-    (snap) => {
-      onRows(
-        toRows(
-          snap.docs.map((item) => ({ id: item.id, data: item.data() as Record<string, unknown> })),
-          origin,
-          excludeBuyerId
-        )
+function sortRows(docs: { id: string; data: Record<string, unknown> }[]) {
+  return [...docs].sort((a, b) => createdMs(b.data) - createdMs(a.data));
+}
+
+export function listenOfferBoards(
+  origin: { lat: number; lng: number } | null,
+  buyerId: string,
+  conversationVehicleIds: () => string[],
+  onBoards: (boards: OfferBoards) => void
+) {
+  const othersQuery = query(collection(db, "vehicles"), where("status", "==", "recently_offered"), limit(40));
+  const yoursQuery = buyerId
+    ? query(collection(db, "vehicles"), where("offeredToBuyerId", "==", buyerId), limit(20))
+    : null;
+
+  let others: { id: string; data: Record<string, unknown> }[] = [];
+  let yours: { id: string; data: Record<string, unknown> }[] = [];
+  let ticket = 0;
+
+  const publish = () => {
+    const current = ++ticket;
+    const mineIds = new Set(conversationVehicleIds().filter(Boolean));
+    const yourDocs = yours.filter((item) => stillLive(item.data) && !declinedByBuyer(item.data, buyerId));
+    const known = new Set(yourDocs.map((item) => item.id));
+    const missing = [...mineIds].filter((id) => !known.has(id));
+    void (async () => {
+      const extras = await Promise.all(
+        missing.map(async (id) => {
+          try {
+            const snap = await getDoc(doc(db, "vehicles", id));
+            if (!snap.exists()) return null;
+            const data = snap.data() as Record<string, unknown>;
+            if (!stillLive(data) || declinedByBuyer(data, buyerId)) return null;
+            return { id: snap.id, data };
+          } catch {
+            return null;
+          }
+        })
       );
+      if (current !== ticket) return;
+      const toYou = sortRows([...yourDocs, ...extras.filter((item): item is { id: string; data: Record<string, unknown> } => !!item)])
+        .slice(0, 8)
+        .map((item) => parseVehicle(item.id, item.data));
+      const toYouIds = new Set(toYou.map((item) => item.id));
+      const toOthers = toRows(others, origin, buyerId).filter(
+        (item) => item.offeredToBuyerId !== buyerId && !toYouIds.has(item.id)
+      );
+      onBoards({ toYou, toOthers });
+    })();
+  };
+
+  const unsubOthers = onSnapshot(
+    othersQuery,
+    (snap) => {
+      others = snap.docs.map((item) => ({ id: item.id, data: item.data() as Record<string, unknown> }));
+      publish();
     },
     (error) => {
       reportError("Loading offered vehicles", error, { alert: false });
-      onRows([]);
+      others = [];
+      publish();
     }
   );
+  const unsubYours = yoursQuery
+    ? onSnapshot(
+        yoursQuery,
+        (snap) => {
+          yours = snap.docs.map((item) => ({ id: item.id, data: item.data() as Record<string, unknown> }));
+          publish();
+        },
+        (error) => {
+          reportError("Loading your offers", error, { alert: false });
+          yours = [];
+          publish();
+        }
+      )
+    : () => undefined;
+
+  return () => {
+    ticket += 1;
+    unsubOthers();
+    unsubYours();
+  };
 }
 
 export async function getOfferedVehicle(id: string) {
@@ -252,4 +347,5 @@ export async function markBuyerVehicleInterest(opts: {
     },
     interestedAt: serverTimestamp(),
   });
+  notifySellerInterest({ sellerId: opts.sellerId, buyerId: opts.buyerId, title: opts.title });
 }

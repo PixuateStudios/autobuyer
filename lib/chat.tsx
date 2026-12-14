@@ -5,7 +5,18 @@ import { conversationIdFor, decryptText, encryptText, loadOrCreateKeys, randomCo
 import { reportError } from "@/lib/errors";
 import { db } from "@/lib/firebase";
 import { releaseConversationOffer } from "@/lib/vehicles";
-import { registerPushToken } from "@/lib/push";
+import {
+  dismissConversationNotifications,
+  forgetMutedConversation,
+  isConversationMuted,
+  notifyChat,
+  presentLocalMessage,
+  registerPushToken,
+  rememberMutedConversation,
+  setMutedConversations,
+  setNotificationUser,
+  setViewingConversation as setPushViewing,
+} from "@/lib/push";
 import {
   addDoc,
   collection,
@@ -53,6 +64,8 @@ export type Conversation = {
   lastPreviewNonce?: string;
   lastPreviewCipher?: string;
   latestOfferedVehicleId?: string;
+  lastSenderId?: string;
+  readAt?: Record<string, number>;
   muted?: Record<string, MuteState>;
 };
 
@@ -92,6 +105,13 @@ export function mutedHasUnseen(conv: Conversation, uid: string) {
   return last > (mute.seenAt ?? mute.at);
 }
 
+export function hasUnread(conv: Conversation, uid: string) {
+  if (!uid || !conv.lastSenderId || conv.lastSenderId === uid) return false;
+  const read = conv.readAt?.[uid] ?? 0;
+  const last = conv.lastMessageAt?.toMillis?.() ?? 0;
+  return last > read;
+}
+
 export type VehicleOfferPayload = {
   vehicleId: string;
   title: string;
@@ -128,10 +148,15 @@ type ChatContextValue = {
   openConversation: (other: PublicUser) => Promise<string>;
   findUserByEmail: (email: string) => Promise<PublicUser | null>;
   convKeyFor: (conv: Conversation) => string | null;
+  previewFor: (conv: Conversation) => string;
+  isUnread: (conv: Conversation) => boolean;
   muteConversation: (id: string) => Promise<void>;
   unmuteConversation: (id: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   markMutedSeen: (id: string) => Promise<void>;
+  markConversationRead: (id: string, at?: number) => Promise<void>;
+  setViewingConversation: (id: string | null) => void;
+  inboxUnread: boolean;
 };
 
 const ChatContext = createContext<ChatContextValue | null>(null);
@@ -144,9 +169,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [peerKeys, setPeerKeys] = useState<Record<string, string>>({});
   const [peerPhotos, setPeerPhotos] = useState<Record<string, string>>({});
+  const [livePreviews, setLivePreviews] = useState<Record<string, { text: string; senderId: string; at: number }>>({});
+  const [sessionUnread, setSessionUnread] = useState<Record<string, boolean>>({});
+  const viewingRef = useRef<string | null>(null);
+  const previewBody = useRef<(conv: Conversation) => string>(() => "New message");
+  const seenMessageIds = useRef<Record<string, string>>({});
+  const messagePrimed = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (guest) {
+    if (!user && guest) {
+      setNotificationUser(null);
       setKeys(null);
       setConversations(GUEST_CONVERSATIONS);
       syncActiveConnections(GUEST_CONVERSATIONS.filter((row) => !isMuted(row, GUEST_UID)).length);
@@ -154,12 +186,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!user) {
+      setNotificationUser(null);
       setKeys(null);
       setConversations([]);
       setLoading(false);
       return;
     }
 
+    setNotificationUser(user.uid);
     let cancelled = false;
     (async () => {
       try {
@@ -200,6 +234,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             lastPreviewNonce: data.lastPreviewNonce as string | undefined,
             lastPreviewCipher: data.lastPreviewCipher as string | undefined,
             latestOfferedVehicleId: data.latestOfferedVehicleId as string | undefined,
+            lastSenderId: typeof data.lastSenderId === "string" ? data.lastSenderId : undefined,
+            readAt: data.readAt && typeof data.readAt === "object" ? (data.readAt as Record<string, number>) : {},
             muted: (data.muted as Record<string, MuteState> | undefined) ?? {},
           } satisfies Conversation;
         });
@@ -217,6 +253,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           })();
         });
         const live = rows.filter((row) => !muteExpired(row, uid));
+        setNotificationUser(uid);
+        setMutedConversations(live.filter((row) => isMuted(row, uid)).map((row) => row.id));
         setConversations(live);
         syncActiveConnections(live.filter((row) => !isMuted(row, uid)).length);
         setLoading(false);
@@ -314,6 +352,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     },
     [keys, loadPeerKey, peerKeys, user]
   );
+  previewBody.current = (conv) => conversationPreview(conv, convKeyFor(conv));
 
   const hydratedPreviews = useRef(new Set<string>());
   useEffect(() => {
@@ -406,6 +445,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const muteConversation = useCallback(
     async (id: string) => {
       if (!user) return;
+      rememberMutedConversation(id);
+      void dismissConversationNotifications(id);
       const now = Date.now();
       await updateDoc(doc(db, "conversations", id), {
         [`muted.${user.uid}`]: { at: now, expiresAt: now + MUTE_MS, seenAt: now },
@@ -417,6 +458,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const unmuteConversation = useCallback(
     async (id: string) => {
       if (!user) return;
+      forgetMutedConversation(id);
       await updateDoc(doc(db, "conversations", id), {
         [`muted.${user.uid}`]: deleteField(),
       });
@@ -477,6 +519,137 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  const livePreviewsRef = useRef(livePreviews);
+  livePreviewsRef.current = livePreviews;
+
+  const markConversationRead = useCallback(
+    async (id: string, at?: number) => {
+      if (!user || guest) return;
+      const stamp = Math.max(Date.now(), at ?? 0);
+      try {
+        await updateDoc(doc(db, "conversations", id), { [`readAt.${user.uid}`]: stamp });
+      } catch (error) {
+        reportError("Marking chat read", error, { alert: false });
+      }
+    },
+    [guest, user]
+  );
+
+  const setViewingConversation = useCallback(
+    (id: string | null) => {
+      viewingRef.current = id;
+      setPushViewing(id);
+      if (id) setSessionUnread((prev) => (prev[id] ? { ...prev, [id]: false } : prev));
+      if (!id || !user) return;
+      const conv = conversationsRef.current.find((row) => row.id === id);
+      const live = livePreviewsRef.current[id];
+      void markConversationRead(id, Math.max(conv?.lastMessageAt?.toMillis?.() ?? 0, live?.at ?? 0));
+    },
+    [markConversationRead, user]
+  );
+
+  const conversationIds = conversations.map((conv) => conv.id).sort().join("|");
+
+  useEffect(() => {
+    if (!user || guest) return;
+    const rows = conversationsRef.current;
+    const unsubs = rows.map((conv) => {
+      const col = collection(db, "conversations", conv.id, "messages");
+      const mine = where("users", "array-contains", user.uid);
+      let fallback: (() => void) | undefined;
+      const apply = (item: { id: string; data: () => Record<string, unknown> } | undefined) => {
+        if (!item) return;
+        const msg = item.data();
+        let text = "";
+        if (msg.type === "image") text = "Photo";
+        else if (msg.type === "vehicle" && msg.vehicle && typeof msg.vehicle === "object" && "title" in msg.vehicle) {
+          text = `Offered ${String((msg.vehicle as { title?: string }).title ?? "a vehicle")}`;
+        } else if (msg.nonce && msg.ciphertext) {
+          const key = convKeyFor(conv);
+          if (!key) return;
+          try {
+            text = decryptText(String(msg.nonce), String(msg.ciphertext), key);
+          } catch {
+            return;
+          }
+        } else {
+          text = String(msg.text ?? "");
+        }
+        text = text.trim();
+        if (!text) return;
+        const created = msg.createdAt as { toMillis?: () => number } | undefined;
+        const at = created?.toMillis?.() ?? Date.now();
+        const senderId = String(msg.senderId ?? "");
+        setLivePreviews((prev) => {
+          const current = prev[conv.id];
+          if (current && current.text === text && current.senderId === senderId && current.at === at) return prev;
+          return { ...prev, [conv.id]: { text, senderId, at } };
+        });
+        const primed = messagePrimed.current[conv.id];
+        messagePrimed.current[conv.id] = true;
+        if (!primed || seenMessageIds.current[conv.id] === item.id) {
+          seenMessageIds.current[conv.id] = item.id;
+          return;
+        }
+        seenMessageIds.current[conv.id] = item.id;
+        if (!senderId || senderId === user.uid) return;
+        const current = conversationsRef.current.find((row) => row.id === conv.id) ?? conv;
+        if (isMuted(current, user.uid) || isConversationMuted(conv.id)) return;
+        if (viewingRef.current === conv.id) {
+          void updateDoc(doc(db, "conversations", conv.id), {
+            [`readAt.${user.uid}`]: Math.max(Date.now(), at),
+          });
+          return;
+        }
+        setSessionUnread((prev) => (prev[conv.id] ? prev : { ...prev, [conv.id]: true }));
+        void presentLocalMessage({
+          title: conv.names?.[senderId] || "New message",
+          body: text.slice(0, 140),
+          conversationId: conv.id,
+        });
+      };
+      const unsub = onSnapshot(
+        query(col, mine, orderBy("createdAt", "desc"), limit(1)),
+        (snap) => apply(snap.docs[0]),
+        () => {
+          fallback = onSnapshot(query(col, mine, limit(8)), (snap) => {
+            const item = [...snap.docs].sort(
+              (a, b) => (b.data().createdAt?.toMillis?.() ?? 0) - (a.data().createdAt?.toMillis?.() ?? 0)
+            )[0];
+            apply(item);
+          });
+        }
+      );
+      return () => {
+        unsub();
+        fallback?.();
+      };
+    });
+    return () => unsubs.forEach((unsub) => unsub());
+  }, [conversationIds, convKeyFor, guest, user]);
+
+  const isUnread = useCallback(
+    (conv: Conversation) => {
+      if (!user) return false;
+      if (isMuted(conv, user.uid)) return false;
+      if (sessionUnread[conv.id]) return true;
+      return hasUnread(conv, user.uid);
+    },
+    [sessionUnread, user]
+  );
+
+  const previewFor = useCallback(
+    (conv: Conversation) => livePreviews[conv.id]?.text || conversationPreview(conv, convKeyFor(conv)),
+    [convKeyFor, livePreviews]
+  );
+
+  const inboxUnread = useMemo(() => {
+    if (!user) return false;
+    return conversations.some((conv) => isUnread(conv));
+  }, [conversations, isUnread, user]);
+
   const value = useMemo<ChatContextValue>(
     () => ({
       keys,
@@ -493,22 +666,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       openConversation,
       findUserByEmail,
       convKeyFor,
+      previewFor,
+      isUnread,
       muteConversation,
       unmuteConversation,
       deleteConversation,
       markMutedSeen,
+      markConversationRead,
+      setViewingConversation,
+      inboxUnread,
     }),
     [
       conversations,
       convKeyFor,
       deleteConversation,
       findUserByEmail,
+      isUnread,
       keys,
       loading,
+      markConversationRead,
       markMutedSeen,
       muteConversation,
       openConversation,
       peerPhotos,
+      previewFor,
+      setViewingConversation,
+      inboxUnread,
       unmuteConversation,
     ]
   );
@@ -556,6 +739,15 @@ export async function sendChatImage(opts: {
     await updateDoc(doc(db, "conversations", opts.conversationId), {
       lastMessageAt: serverTimestamp(),
       lastPreview: "Photo",
+      lastPreviewNonce: deleteField(),
+      lastPreviewCipher: deleteField(),
+      lastSenderId: opts.senderId,
+    });
+    notifyChat({
+      senderId: opts.senderId,
+      users: opts.users,
+      conversationId: opts.conversationId,
+      body: "Sent a photo",
     });
   } catch (error) {
     reportError("Sending photo", error);
@@ -586,6 +778,13 @@ export async function sendEncryptedMessage(opts: {
       lastPreview: "Encrypted message",
       lastPreviewNonce: preview.nonce,
       lastPreviewCipher: preview.ciphertext,
+      lastSenderId: opts.senderId,
+    });
+    notifyChat({
+      senderId: opts.senderId,
+      users: opts.users,
+      conversationId: opts.conversationId,
+      body: opts.text.trim() || "New message",
     });
   } catch (error) {
     reportError("Sending message", error);

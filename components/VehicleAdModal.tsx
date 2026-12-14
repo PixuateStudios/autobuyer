@@ -6,6 +6,7 @@ import { db } from "@/lib/firebase";
 import { doc, getDoc } from "firebase/firestore";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -36,6 +37,13 @@ export type VehicleAd = {
   year?: string;
   km?: number | null;
   bodyStyle?: string;
+  condition?: string;
+  fuel?: string;
+  transmission?: string;
+  drivetrain?: string;
+  engine?: string;
+  seats?: string;
+  color?: string;
   dealer: string;
 };
 
@@ -68,10 +76,12 @@ export function VehicleAdModal({
   ad,
   onClose,
   showInterest = false,
+  conversationId,
 }: {
   ad: VehicleAd | null;
   onClose: () => void;
   showInterest?: boolean;
+  conversationId?: string;
 }) {
   const insets = useSafeAreaInsets();
   const { user, guest } = useAuth();
@@ -84,11 +94,13 @@ export function VehicleAdModal({
   const [live, setLive] = useState<OfferedVehicle | null>(null);
   const [lightbox, setLightbox] = useState<number | null>(null);
   const [storeName, setStoreName] = useState("");
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     setPage(0);
     setLive(null);
     setInterestError("");
+    setShowMore(false);
     if (!ad?.vehicleId || ad.vehicleId.startsWith("guest-")) return;
     getOfferedVehicle(ad.vehicleId).then(setLive).catch(() => setLive(null));
   }, [ad?.vehicleId]);
@@ -156,6 +168,16 @@ export function VehicleAdModal({
   const make = live?.make || ad?.make;
   const model = live?.model || ad?.model;
   const body = live?.bodyStyle || ad?.bodyStyle;
+  const km = live?.km ?? ad?.km;
+  const more = [
+    ["Condition", live?.condition || ad?.condition],
+    ["Fuel", live?.fuel || ad?.fuel],
+    ["Transmission", live?.transmission || ad?.transmission],
+    ["Drivetrain", live?.drivetrain || ad?.drivetrain],
+    ["Engine", live?.engine || ad?.engine],
+    ["Seats", live?.seats || ad?.seats],
+    ["Colour", live?.color || ad?.color],
+  ].filter((row): row is [string, string] => Boolean(row[1]?.trim()));
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     setPage(Math.round(event.nativeEvent.contentOffset.x / Math.max(sheetWidth, 1)));
@@ -251,12 +273,42 @@ export function VehicleAdModal({
                     <Text style={styles.factValue}>{body}</Text>
                   </View>
                 ) : null}
+                {km != null ? (
+                  <View style={styles.fact}>
+                    <Text style={styles.factLabel}>Kilometres</Text>
+                    <Text style={styles.factValue}>{Math.round(km).toLocaleString()} km</Text>
+                  </View>
+                ) : null}
+                {showMore
+                  ? more.map(([label, value]) => (
+                      <View key={label} style={styles.fact}>
+                        <Text style={styles.factLabel}>{label}</Text>
+                        <Text style={styles.factValue}>{value}</Text>
+                      </View>
+                    ))
+                  : null}
               </View>
+              {more.length ? (
+                <TouchableOpacity style={styles.moreBtn} onPress={() => setShowMore((open) => !open)}>
+                  <Text style={styles.moreText}>{showMore ? "See less" : "See more"}</Text>
+                </TouchableOpacity>
+              ) : null}
               <View style={styles.seller}>
                 <Text style={styles.factLabel}>Listed by</Text>
                 <Text style={styles.sellerName}>{listedBy}</Text>
               </View>
-              {showInterest && ad?.vehicleId && !ad.vehicleId.startsWith("guest-") && user && !guest ? (
+              {conversationId ? (
+                <TouchableOpacity
+                  style={styles.interestBtn}
+                  onPress={() => {
+                    const id = conversationId;
+                    onClose();
+                    router.push({ pathname: "/chat/[id]", params: { id } });
+                  }}
+                >
+                  <Text style={styles.interestText}>Open chat</Text>
+                </TouchableOpacity>
+              ) : showInterest && ad?.vehicleId && !ad.vehicleId.startsWith("guest-") && user && !guest ? (
                 <>
                   <TouchableOpacity
                     style={[styles.interestBtn, (live?.interestedBuyerIds || []).includes(user.uid) && styles.interestBtnOn]}
@@ -384,6 +436,8 @@ const styles = StyleSheet.create({
     borderColor: colors.washStrong,
   },
   sellerName: { color: colors.brand, fontFamily: fonts.semibold, fontSize: 16, marginTop: 4 },
+  moreBtn: { alignSelf: "flex-start", marginTop: 12, paddingVertical: 6 },
+  moreText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.brand },
   interestBtn: {
     marginTop: 16,
     height: 48,

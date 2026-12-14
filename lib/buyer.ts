@@ -39,6 +39,13 @@ export type VehicleInterest = {
   bodyStyle?: string;
   color?: string;
   condition?: string;
+  vehicleStatus?: string;
+  maxKm?: number;
+  fuel?: string;
+  transmission?: string;
+  drivetrain?: string;
+  engine?: string;
+  seats?: string;
   tags: string[];
 };
 
@@ -67,9 +74,11 @@ export type BuyerProfile = {
   income: string;
   creditScore: string;
   connectionLimit: number | null;
+  acceptingChats: boolean;
   filterTags: string[];
   preferences: BuyerPreference[];
   interests: VehicleInterest[];
+  meetCode?: string;
 };
 
 export function splitName(name: string) {
@@ -111,6 +120,7 @@ export const emptyProfile = (name = ""): BuyerProfile => {
     income: "",
     creditScore: "",
     connectionLimit: DEFAULT_CONNECTION_LIMIT,
+    acceptingChats: true,
     filterTags: [],
     preferences: [],
     interests: [],
@@ -148,6 +158,8 @@ export const TIMELINE_OPTIONS = [
 ];
 
 export const CONDITION_OPTIONS = ["New", "Used", "Either"];
+
+export const VEHICLE_STATUS_OPTIONS = ["Clean", "Rebuild"];
 
 export const PAYMENT_OPTIONS = ["Finance", "Lease", "Cash", "Not sure"];
 
@@ -269,6 +281,7 @@ export function missingToBeFound(profile: BuyerProfile): SetupRequirement[] {
 }
 
 export function isDiscoverable(profile: BuyerProfile, activeConnectionCount = 0) {
+  if (profile.acceptingChats === false) return false;
   return missingToBeFound(profile).length === 0 && isUnderConnectionCap(profile, activeConnectionCount);
 }
 
@@ -277,7 +290,8 @@ export function isProfileLive(profile: BuyerProfile, activeConnectionCount = 0) 
 }
 
 export function interestTitle(interest: VehicleInterest) {
-  return [interest.make, interest.model, interest.trim].filter(Boolean).join(" ").trim();
+  const named = [interest.make, interest.model, interest.trim].filter(Boolean).join(" ").trim();
+  return named || interest.bodyStyle || "Vehicle";
 }
 
 export function interestMeta(interest: VehicleInterest) {
@@ -289,7 +303,44 @@ export function interestMeta(interest: VehicleInterest) {
         : interest.yearMax
           ? `Up to ${interest.yearMax}`
           : null;
-  return [years, interest.condition, interest.model ? null : interest.bodyStyle].filter(Boolean).join(" • ");
+  const named = [interest.make, interest.model, interest.trim].filter(Boolean).join(" ").trim();
+  const km = interest.maxKm != null ? `Under ${interest.maxKm.toLocaleString()} km` : null;
+  const extras = [
+    interest.fuel,
+    interest.transmission,
+    interest.drivetrain,
+    interest.engine,
+    interest.seats ? `${interest.seats} seats` : "",
+  ].filter(Boolean);
+  return [years, interest.condition, interest.vehicleStatus, named ? interest.bodyStyle : null, km, ...extras]
+    .filter(Boolean)
+    .join(" • ");
+}
+
+export type ProfileChip = { key: string; label?: string; value: string };
+
+export function formatIncome(value: string) {
+  const digits = value.replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  return `$${Number(digits).toLocaleString("en-US")}`;
+}
+
+export function profileChips(profile: BuyerProfile): ProfileChip[] {
+  const chips: ProfileChip[] = [];
+  for (const pref of profile.preferences) {
+    if (pref.kind === "location") continue;
+    const value = formatPreference(pref);
+    if (!value) continue;
+    chips.push({ key: pref.id, label: preferenceMeta(pref.kind).title, value });
+  }
+  for (const tag of profile.filterTags) {
+    if (tag.trim()) chips.push({ key: `tag-${tag}`, value: tag.trim() });
+  }
+  const income = formatIncome(profile.income);
+  if (income) chips.push({ key: "income", label: "Income", value: income });
+  if (profile.creditScore.trim()) chips.push({ key: "credit", label: "Credit Score", value: profile.creditScore.trim() });
+  if (profile.payment.trim()) chips.push({ key: "payment", label: "Payment", value: profile.payment.trim() });
+  return chips;
 }
 
 export const INTEREST_COLORS = [

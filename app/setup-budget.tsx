@@ -1,8 +1,11 @@
 import { formStyles } from "@/components/FormScaffold";
+import { LocationSearch } from "@/components/LocationSearch";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
-import { formatPreference, newId, type BuyerPreference } from "@/lib/buyer";
+import { armHomeTour } from "@/lib/homeTour";
+import { formatPreference, hasDiscoverableLocation, newId, type BuyerPreference } from "@/lib/buyer";
 import { useBuyer } from "@/lib/buyerProfile";
+import { placeFields, type ResolvedPlace } from "@/lib/places";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { useEffect, useState } from "react";
@@ -70,6 +73,10 @@ export default function SetupBudgetScreen() {
   const [income, setIncome] = useState(profile.income);
   const [creditScore, setCreditScore] = useState(profile.creditScore);
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"budget" | "location">("budget");
+  const [location, setLocation] = useState("");
+  const [place, setPlace] = useState<ResolvedPlace | null>(null);
+  const [error, setError] = useState("");
   const [step, setStep] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const settle = useSharedValue(0);
@@ -96,8 +103,16 @@ export default function SetupBudgetScreen() {
     return () => timers.forEach(clearTimeout);
   }, [settle]);
 
+  const goHome = async () => {
+    const area = (place?.city || place?.label || profile.locationCity || profile.location.split(",")[0] || "").trim();
+    armHomeTour(area);
+    await clearBudgetSetup();
+    router.replace("/home");
+  };
+
   const finish = async (save: boolean) => {
     setBusy(true);
+    setError("");
     try {
       if (save) {
         const preferences = [...profile.preferences];
@@ -133,8 +148,26 @@ export default function SetupBudgetScreen() {
           preferences,
         });
       }
-      await clearBudgetSetup();
-      router.replace("/home");
+      if (hasDiscoverableLocation(profile)) {
+        await goHome();
+        return;
+      }
+      setPhase("location");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finishLocation = async () => {
+    if (!place) {
+      setError("Pick your city from the list. Dealers need it to find you.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await saveProfile(placeFields(place));
+      await goHome();
     } finally {
       setBusy(false);
     }
@@ -153,6 +186,46 @@ export default function SetupBudgetScreen() {
           <Text style={done ? styles.created : styles.status}>{LABELS[step]}</Text>
         </View>
       </View>
+    );
+  }
+
+  if (phase === "location") {
+    return (
+      <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
+        <ScrollView
+          style={styles.flex}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          automaticallyAdjustKeyboardInsets
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
+        >
+          <Animated.View entering={FadeInDown.duration(480)}>
+            <Text style={[styles.created, styles.formTitle]}>One last thing</Text>
+            <Text style={styles.lede}>Where should dealers look for you?</Text>
+            <Text style={styles.sub}>Your area is required. Nearby dealerships can’t see a profile with no place.</Text>
+            <Text style={formStyles.label}>Location</Text>
+            <LocationSearch
+              value={location}
+              onChangeText={(next) => {
+                setLocation(next);
+                setPlace(null);
+                setError("");
+              }}
+              onResolved={setPlace}
+              placeholder="City or neighbourhood"
+            />
+            {error ? <Text style={formStyles.error}>{error}</Text> : null}
+            <TouchableOpacity
+              style={[formStyles.primaryBtn, styles.save, (!place || busy) && styles.saveOff]}
+              onPress={() => void finishLocation()}
+              disabled={busy || !place}
+            >
+              {busy ? <ActivityIndicator color={colors.onBrand} /> : <Text style={formStyles.primaryLabel}>Save and continue</Text>}
+            </TouchableOpacity>
+          </Animated.View>
+        </ScrollView>
+      </SafeAreaView>
     );
   }
 
@@ -316,6 +389,9 @@ const styles = StyleSheet.create({
   },
   save: {
     marginTop: 28,
+  },
+  saveOff: {
+    opacity: 0.45,
   },
   skipBtn: {
     height: 48,

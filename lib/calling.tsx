@@ -241,7 +241,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
         callId?: string;
         callerName?: string;
         nativeUuid?: string;
+        conversationId?: string;
       };
+      if (data?.type === "message" && data.conversationId) {
+        router.push({ pathname: "/chat/[id]", params: { id: String(data.conversationId) } });
+        return;
+      }
       if (data?.type !== "incoming-call" || !data.callId) return;
     });
     return () => {

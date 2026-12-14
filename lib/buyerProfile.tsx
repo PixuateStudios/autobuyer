@@ -89,6 +89,7 @@ function parseProfile(data: Record<string, unknown> | undefined, fallbackName: s
     income: str(data, "income"),
     creditScore: str(data, "creditScore"),
     connectionLimit,
+    acceptingChats: data.acceptingChats !== false,
     filterTags: strings(data, "filterTags"),
     preferences: Array.isArray(data.preferences) ? (data.preferences as BuyerPreference[]) : [],
     interests: Array.isArray(data.interests)
@@ -97,6 +98,7 @@ function parseProfile(data: Record<string, unknown> | undefined, fallbackName: s
           tags: item.tags ?? [],
         }))
       : [],
+    meetCode: str(data, "meetCode"),
   };
 }
 
@@ -109,6 +111,7 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
   const activeCountRef = useRef(0);
   const profileRef = useRef(profile);
   const lastDiscoverable = useRef<boolean | null>(null);
+  const hydrated = useRef(false);
 
   const commit = useCallback((next: BuyerProfile) => {
     profileRef.current = next;
@@ -116,40 +119,38 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (user) {
+      setLoading(true);
+      const ref = doc(db, "buyers", user.uid);
+      const unsub = onSnapshot(
+        ref,
+        (snap) => {
+          const next = parseProfile(snap.data(), displayNameFor(user));
+          hydrated.current = true;
+          profileRef.current = next;
+          setProfile((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+          setError("");
+          setLoading(false);
+        },
+        (err) => {
+          reportError("Loading buyer profile", err);
+          setError(err.message);
+          commit(emptyProfile(displayNameFor(user)));
+          setLoading(false);
+        }
+      );
+      return unsub;
+    }
+
+    hydrated.current = false;
     if (guest) {
       commit(GUEST_PROFILE);
       setError("");
       setLoading(false);
       return;
     }
-    if (!user) {
-      commit(emptyProfile());
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    const ref = doc(db, "buyers", user.uid);
-    const unsub = onSnapshot(
-      ref,
-      (snap) => {
-        const next = parseProfile(snap.data(), displayNameFor(user));
-        setProfile((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
-          profileRef.current = next;
-          return next;
-        });
-        setError("");
-        setLoading(false);
-      },
-      (err) => {
-        reportError("Loading buyer profile", err);
-        setError(err.message);
-        commit(emptyProfile(displayNameFor(user)));
-        setLoading(false);
-      }
-    );
-    return unsub;
+    commit(emptyProfile());
+    setLoading(false);
   }, [commit, guest, user]);
 
   const persist = useCallback(
@@ -267,12 +268,13 @@ export function BuyerProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    hydrated.current = false;
     lastDiscoverable.current = null;
   }, [guest, user?.uid]);
 
   useEffect(() => {
-    if (!user || guest || loading) return;
-    const discoverable = isDiscoverable(profile, activeConnectionCount);
+    if (!user || guest || loading || !hydrated.current) return;
+    const discoverable = isDiscoverable(profileRef.current, activeConnectionCount);
     if (lastDiscoverable.current === discoverable) return;
     lastDiscoverable.current = discoverable;
     setDoc(

@@ -1,6 +1,7 @@
 import { BrandLogo, BRAND_LOGO_HEIGHT } from "@/components/ScreenHeader";
 import { colors, fonts } from "@/constants/theme";
 import { useAuth } from "@/lib/auth";
+import { auth } from "@/lib/firebase";
 import { reportError } from "@/lib/errors";
 import { signInWithApple, signInWithGoogleIdToken, socialAuthMessage } from "@/lib/socialAuth";
 import { Ionicons } from "@expo/vector-icons";
@@ -9,6 +10,7 @@ import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import * as Google from "expo-auth-session/providers/google";
 import * as WebBrowser from "expo-web-browser";
+import { sendPasswordResetEmail } from "firebase/auth";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -101,6 +103,8 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetNote, setResetNote] = useState("");
   const [, googleResponse, promptGoogle] = Google.useIdTokenAuthRequest({
     clientId: googleIosClientId || googleAndroidClientId || "missing.apps.googleusercontent.com",
     iosClientId: googleIosClientId || undefined,
@@ -149,6 +153,27 @@ export default function Login() {
     } catch (err) {
       reportError(mode === "login" ? "Logging in" : "Creating account", err, { alert: false });
       setError(authMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onForgot = async () => {
+    if (busy) return;
+    if (!email.includes("@")) {
+      setError("Enter the email on the account.");
+      return;
+    }
+    setError("");
+    setResetNote("");
+    setBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetNote("Reset link sent. Check your email.");
+    } catch (err) {
+      const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
+      reportError("Resetting password", err, { alert: false });
+      setError(code.includes("invalid-email") ? "Enter a valid email." : "Could not send a reset link.");
     } finally {
       setBusy(false);
     }
@@ -204,30 +229,77 @@ export default function Login() {
             keyboardType="email-address"
             autoComplete="email"
           />
-          <Field
-            label="Password"
-            value={password}
-            onChangeText={setPassword}
-            secure
-            autoComplete={mode === "login" ? "password" : "new-password"}
-          />
+          {resetting ? null : (
+            <Field
+              label="Password"
+              value={password}
+              onChangeText={setPassword}
+              secure
+              autoComplete={mode === "login" ? "password" : "new-password"}
+            />
+          )}
+          {mode === "login" && !resetting ? (
+            <Pressable
+              hitSlop={6}
+              style={styles.forgot}
+              onPress={() => {
+                setResetting(true);
+                setError("");
+                setResetNote("");
+              }}
+            >
+              <Text style={styles.forgotText}>Forgot password?</Text>
+            </Pressable>
+          ) : null}
+          {resetNote ? <Text style={styles.note}>{resetNote}</Text> : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
-          <Pressable style={styles.primary} onPress={onSubmit} disabled={busy}>
-            {busy ? (
-              <ActivityIndicator color={colors.onBrand} />
-            ) : (
-              <Text style={styles.primaryText}>{mode === "login" ? "Log in" : "Create account"}</Text>
-            )}
-          </Pressable>
-          <Pressable
-            style={styles.secondary}
-            onPress={() => {
-              setError("");
-              setMode(mode === "login" ? "register" : "login");
-            }}
-          >
-            <Text style={styles.secondaryText}>{mode === "login" ? "Create an account" : "Log in"}</Text>
-          </Pressable>
+          {resetting ? (
+            <>
+              <Pressable
+                style={[styles.primary, !email.includes("@") && styles.primaryOff]}
+                onPress={onForgot}
+                disabled={busy || !email.includes("@")}
+              >
+                {busy ? (
+                  <ActivityIndicator color={colors.onBrand} />
+                ) : (
+                  <Text style={[styles.primaryText, !email.includes("@") && styles.primaryTextOff]}>Send reset link</Text>
+                )}
+              </Pressable>
+              <Pressable
+                style={styles.secondary}
+                onPress={() => {
+                  setResetting(false);
+                  setError("");
+                  setResetNote("");
+                }}
+              >
+                <Text style={styles.secondaryText}>Back to log in</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable style={styles.primary} onPress={onSubmit} disabled={busy}>
+                {busy ? (
+                  <ActivityIndicator color={colors.onBrand} />
+                ) : (
+                  <Text style={styles.primaryText}>{mode === "login" ? "Log in" : "Create account"}</Text>
+                )}
+              </Pressable>
+              <Pressable
+                style={styles.secondary}
+                onPress={() => {
+                  setError("");
+                  setResetNote("");
+                  setMode(mode === "login" ? "register" : "login");
+                }}
+              >
+                <Text style={styles.secondaryText}>{mode === "login" ? "Create an account" : "Log in"}</Text>
+              </Pressable>
+            </>
+          )}
+          {resetting ? null : (
+          <>
           <View style={styles.orRow}>
             <View style={styles.orLine} />
             <Text style={styles.orText}>or</Text>
@@ -273,6 +345,8 @@ export default function Login() {
           >
             <Text style={styles.preview}>{guest ? "Back to preview" : "Continue in preview"}</Text>
           </Pressable>
+          </>
+          )}
         </View>
         </View>
       </ScrollView>
@@ -380,6 +454,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: 16,
   },
+  primaryOff: {
+    backgroundColor: colors.washStrong,
+  },
+  primaryTextOff: {
+    color: colors.textMuted,
+  },
   secondary: {
     marginTop: 8,
     height: 44,
@@ -392,6 +472,23 @@ const styles = StyleSheet.create({
     color: colors.brandInk,
     fontFamily: fonts.semibold,
     fontSize: 16,
+  },
+  forgot: {
+    alignSelf: "flex-end",
+    marginTop: -4,
+    marginBottom: 6,
+  },
+  forgotText: {
+    color: colors.brand,
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+  },
+  note: {
+    color: colors.green,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    marginTop: 4,
+    marginBottom: 8,
   },
   preview: {
     marginTop: 10,

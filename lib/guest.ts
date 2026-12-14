@@ -34,6 +34,7 @@ export const GUEST_PROFILE: BuyerProfile = {
   income: "95000",
   creditScore: "720",
   connectionLimit: 5,
+  acceptingChats: true,
   filterTags: ["AWD", "Certified Pre-Owned"],
   preferences: [
     { id: "guest-budget", kind: "budget", label: "Budget", minPrice: 28000, maxPrice: 42000 },
@@ -91,7 +92,8 @@ export const GUEST_VEHICLES: OfferedVehicle[] = [
     lng: -79.43,
     sellerId: "demo-parkdale",
     dealershipId: "demo-parkdale",
-    status: "recently_offered",
+    status: "in_chat",
+    offeredToBuyerId: GUEST_UID,
   },
   {
     id: "guest-v-rav4",

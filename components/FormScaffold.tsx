@@ -1,6 +1,6 @@
 import { colors, fonts } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
 import {
   Dimensions,
   Keyboard,
@@ -18,9 +18,12 @@ type FormScaffoldProps = {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  accessory?: ReactNode;
+  scrollEnabled?: boolean;
+  scrollRef?: RefObject<ScrollView | null>;
 };
 
-export function FormScaffold({ title, onClose, children, footer }: FormScaffoldProps) {
+export function FormScaffold({ title, onClose, children, footer, accessory, scrollEnabled = true, scrollRef }: FormScaffoldProps) {
   const insets = useSafeAreaInsets();
   const [keyboardOverlap, setKeyboardOverlap] = useState(0);
 
@@ -53,13 +56,16 @@ export function FormScaffold({ title, onClose, children, footer }: FormScaffoldP
       </View>
       <View style={styles.bodyWrap}>
         <ScrollView
-          keyboardShouldPersistTaps="handled"
+          ref={scrollRef}
+          scrollEnabled={scrollEnabled}
+          keyboardShouldPersistTaps="always"
           keyboardDismissMode="interactive"
           automaticallyAdjustKeyboardInsets={keyboardOverlap === 0}
           contentContainerStyle={[styles.body, { paddingBottom: footer ? 24 : 40 + insets.bottom }]}
         >
           {children}
         </ScrollView>
+        {accessory}
         {footer ? (
           <View style={[styles.footer, { paddingBottom: keyboardOverlap > 0 ? 12 : Math.max(insets.bottom, 16) }]}>
             {footer}

@@ -5,10 +5,14 @@ import { colors, fonts } from "@/constants/theme";
 import {
   displayProfileName,
   formatPreference,
+  preferenceMeta,
+  hasDiscoverableLocation,
   interestMeta,
   interestTitle,
   isProfileLive,
+  isUnderConnectionCap,
 } from "@/lib/buyer";
+import { FloorCodeSheet } from "@/components/FloorCodeSheet";
 import { InfoTip } from "@/components/InfoTip";
 import { promptProfilePhoto } from "@/lib/avatar";
 import { useAuth } from "@/lib/auth";
@@ -37,9 +41,11 @@ function initials(name: string) {
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { logout, guest, exitGuest } = useAuth();
-  const { profile, loading, error, setPhoto, removePhoto, activeConnectionCount } = useBuyer();
+  const { profile, loading, error, setPhoto, removePhoto, saveProfile, activeConnectionCount } = useBuyer();
   const live = isProfileLive(profile, activeConnectionCount);
+  const paused = profile.acceptingChats === false;
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [floorOpen, setFloorOpen] = useState(false);
 
   return (
     <View style={styles.screen}>
@@ -94,12 +100,33 @@ export default function ProfileScreen() {
             )}
           </TouchableOpacity>
           <Text style={styles.name}>{displayProfileName(profile)}</Text>
-          <View style={[styles.livePill, live ? styles.liveOn : styles.liveOff]}>
+          <TouchableOpacity
+            style={[styles.livePill, live ? styles.liveOn : styles.liveOff]}
+            activeOpacity={0.8}
+            disabled={guest || loading}
+            onPress={() => {
+              if (loading || (!live && !paused)) return;
+              void saveProfile({ acceptingChats: paused });
+            }}
+          >
             <View style={[styles.liveDot, live ? styles.liveDotOn : styles.liveDotOff]} />
             <Text style={[styles.liveLabel, live ? styles.liveLabelOn : styles.liveLabelOff]}>
               {live ? "Live" : "Not live"}
             </Text>
-          </View>
+          </TouchableOpacity>
+          {guest ? null : (
+            <Text style={styles.liveHint}>
+              {live
+                ? "Tap to stop new conversations."
+                : paused
+                  ? "Tap to start getting new conversations."
+                  : !hasDiscoverableLocation(profile)
+                    ? "Add a location to go live."
+                    : !isUnderConnectionCap(profile, activeConnectionCount)
+                          ? "At your connection limit."
+                          : "Not visible to new conversations."}
+            </Text>
+          )}
           {profile.location ? <Text style={styles.headline}>{profile.location}</Text> : null}
           <TouchableOpacity
             style={styles.editBtn}
@@ -111,6 +138,21 @@ export default function ProfileScreen() {
         </View>
 
         <GuestBanner />
+
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.8}
+          onPress={() => (guest ? promptCreateAccount("Create an account to show your code at a dealership.") : setFloorOpen(true))}
+        >
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>At the dealership</Text>
+            <Ionicons name="qr-code-outline" size={20} color={colors.brand} />
+          </View>
+          <Text style={styles.about}>
+            Show a salesperson your code. They scan it once and can start a chat, even if they still need the sales app.
+          </Text>
+          <Text style={styles.floorAction}>Show QR code</Text>
+        </TouchableOpacity>
 
         {loading ? <ActivityIndicator style={{ marginTop: 16 }} color={colors.primary} /> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
@@ -129,21 +171,25 @@ export default function ProfileScreen() {
               <Text style={styles.cardTitle}>Looking for</Text>
               <InfoTip
                 title="Vehicle interests"
-                body="Name the vehicles you want. Dealers match you to stock from these. If you are not sure of a model, leave it blank and use body style, color, and tags in Advanced Filters instead."
+                body="A body style is enough. Add a make or model only if you have one in mind. Dealers match you to stock from these."
               />
             </View>
             <TouchableOpacity
-              style={styles.addBtn}
+              style={profile.interests.length ? styles.addMoreBtn : styles.addBtn}
               onPress={() => (guest ? promptCreateAccount() : router.push("/interest-edit"))}
             >
-              <Ionicons name="add" size={18} color={colors.onBrand} />
+              {profile.interests.length ? (
+                <Text style={styles.addMore}>Add More</Text>
+              ) : (
+                <Ionicons name="add" size={18} color={colors.onBrand} />
+              )}
             </TouchableOpacity>
           </View>
           {profile.interests.length ? (
             profile.interests.map((interest, index) => (
               <TouchableOpacity
                 key={interest.id}
-                style={[styles.experience, index < profile.interests.length - 1 && styles.experienceDivider]}
+                style={[styles.experience, styles.interestRow, index < profile.interests.length - 1 && styles.experienceDivider]}
                 onPress={() =>
                   guest ? promptCreateAccount() : router.push({ pathname: "/interest-edit", params: { id: interest.id } })
                 }
@@ -157,6 +203,7 @@ export default function ProfileScreen() {
                     </Text>
                   ) : null}
                 </View>
+                <Ionicons name="create-outline" size={16} color={colors.brand} />
               </TouchableOpacity>
             ))
           ) : (
@@ -194,7 +241,9 @@ export default function ProfileScreen() {
                         : router.push({ pathname: "/preference-edit", params: { id: pref.id } })
                     }
                   >
-                    <Text style={styles.chipLabel}>{formatPreference(pref)}</Text>
+                    <Text style={styles.chipLabel}>
+                      {preferenceMeta(pref.kind).title} = {formatPreference(pref)}
+                    </Text>
                   </TouchableOpacity>
               ))}
               {profile.filterTags.map((tag) => (
@@ -239,6 +288,7 @@ export default function ProfileScreen() {
           </TouchableOpacity>
         )}
       </ScrollView>
+      <FloorCodeSheet open={floorOpen} onClose={() => setFloorOpen(false)} />
     </View>
   );
 }
@@ -350,6 +400,12 @@ const styles = StyleSheet.create({
   liveLabelOff: {
     color: colors.textMuted,
   },
+  liveHint: {
+    marginTop: 6,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
   headline: {
     marginTop: 6,
     fontFamily: fonts.regular,
@@ -386,8 +442,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     backgroundColor: colors.surface,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
     padding: 16,
   },
   cardHead: {
@@ -407,8 +461,19 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     color: colors.textSecondary,
   },
+  floorAction: {
+    marginTop: 10,
+    fontFamily: fonts.semibold,
+    fontSize: 15,
+    color: colors.brand,
+  },
   experience: {
     paddingVertical: 10,
+  },
+  interestRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   experienceDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -468,6 +533,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand,
     alignItems: "center",
     justifyContent: "center",
+  },
+  addMoreBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+  },
+  addMore: {
+    fontFamily: fonts.semibold,
+    fontSize: 13,
+    color: colors.brand,
   },
   createBtn: {
     marginTop: 20,

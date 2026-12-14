@@ -18,7 +18,7 @@ export function HomeBanner() {
       <Image source={HERO} style={styles.photo} contentFit="cover" contentPosition="center" />
       <View style={styles.copy}>
         <Text style={styles.slogan}>{SLOGAN}</Text>
-        <Text style={styles.lede}>Dealerships browse buyers. You wait for the right fit.</Text>
+        <Text style={styles.lede}>You wait for the right fit.</Text>
       </View>
     </View>
   );

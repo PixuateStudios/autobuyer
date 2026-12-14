@@ -1,23 +1,113 @@
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import * as Notifications from "@/lib/notifications";
-import { NativeModules, Platform } from "react-native";
+import { AppState, NativeModules, Platform } from "react-native";
 import { reportError } from "@/lib/errors";
 import { db } from "@/lib/firebase";
-import { deleteField, doc, setDoc } from "firebase/firestore";
+import { deleteField, doc, getDoc, getDocFromServer, setDoc } from "firebase/firestore";
+
+let viewingConversationId: string | null = null;
+let notificationUid: string | null = null;
+const mutedConversationIds = new Set<string>();
+const optimisticMutedIds = new Set<string>();
+
+export function setNotificationUser(uid: string | null) {
+  notificationUid = uid;
+  if (!uid) {
+    mutedConversationIds.clear();
+    optimisticMutedIds.clear();
+  }
+}
+
+export function setMutedConversations(ids: string[]) {
+  mutedConversationIds.clear();
+  ids.forEach((id) => {
+    mutedConversationIds.add(id);
+    optimisticMutedIds.delete(id);
+  });
+  optimisticMutedIds.forEach((id) => mutedConversationIds.add(id));
+}
+
+export function rememberMutedConversation(id: string) {
+  optimisticMutedIds.add(id);
+  mutedConversationIds.add(id);
+}
+
+export function forgetMutedConversation(id: string) {
+  optimisticMutedIds.delete(id);
+  mutedConversationIds.delete(id);
+}
+
+export function isConversationMuted(id: string) {
+  return mutedConversationIds.has(id);
+}
+
+export async function dismissConversationNotifications(conversationId: string) {
+  if (Platform.OS === "web") return;
+  try {
+    const presented = await Notifications.getPresentedNotificationsAsync();
+    await Promise.all(
+      presented
+        .filter((item) => String(item.request.content.data?.conversationId || "") === conversationId)
+        .map((item) => Notifications.dismissNotificationAsync(item.request.identifier))
+    );
+  } catch {
+    // Clearing a banner should not block muting the chat.
+  }
+}
+
+export function setViewingConversation(id: string | null) {
+  viewingConversationId = id;
+}
 
 if (Platform.OS !== "web") {
   Notifications.setNotificationHandler({
     handleNotification: async (notification) => {
-      const isCall = notification.request.content.data?.type === "incoming-call";
+      const data = notification.request.content.data ?? {};
+      const type = String(data.type || "");
+      const isCall = type === "incoming-call";
+      const isMessage = type === "message";
+      const local = String(data.local || "") === "1";
+      const conversationId = String(data.conversationId || "");
+      const viewing = isMessage && conversationId === viewingConversationId;
+      let muted = isMessage && !!conversationId && mutedConversationIds.has(conversationId);
+      if (isMessage && conversationId && notificationUid && !muted) {
+        try {
+          const snap = await getDocFromServer(doc(db, "conversations", conversationId));
+          muted = recipientMuted(snap.data(), notificationUid);
+          if (muted) mutedConversationIds.add(conversationId);
+        } catch {
+          // Keep the in-memory result when the server read fails.
+        }
+      }
+      const foreground = AppState.currentState === "active";
+      const show = !muted && !viewing && (isCall || !isMessage || !foreground || local);
       return {
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: isCall,
-        shouldSetBadge: true,
+        shouldShowBanner: show,
+        shouldShowList: show,
+        shouldPlaySound: show,
+        shouldSetBadge: show,
       };
     },
   });
+}
+
+export async function presentLocalMessage(opts: { title: string; body: string; conversationId: string }) {
+  if (Platform.OS === "web" || AppState.currentState !== "active") return;
+  if (viewingConversationId === opts.conversationId || mutedConversationIds.has(opts.conversationId)) return;
+  try {
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: opts.title,
+        body: opts.body,
+        sound: "default",
+        data: { type: "message", conversationId: opts.conversationId, local: "1" },
+      },
+      trigger: null,
+    });
+  } catch {
+    // A missing notification permission should not block the chat.
+  }
 }
 
 function voipApnsEnv() {
@@ -115,6 +205,12 @@ export async function registerPushToken(uid: string) {
     }
 
     if (Platform.OS === "android") {
+      await Notifications.setNotificationChannelAsync("messages", {
+        name: "Messages",
+        importance: Notifications.AndroidImportance.HIGH,
+        sound: "default",
+        vibrationPattern: [0, 180, 80, 180],
+      });
       await Notifications.setNotificationChannelAsync("incoming-calls", {
         name: "Incoming calls",
         importance: Notifications.AndroidImportance.MAX,
@@ -222,4 +318,113 @@ export async function sendIncomingCallPush(opts: {
   } catch (error) {
     reportError("Sending call push", error, { alert: false });
   }
+}
+
+function muteExpiry(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof value === "object" && "toMillis" in value && typeof value.toMillis === "function") {
+    const ms = value.toMillis();
+    return typeof ms === "number" ? ms : null;
+  }
+  return null;
+}
+
+export function recipientMuted(data: Record<string, unknown> | undefined, uid: string) {
+  const muted = data?.muted;
+  if (!muted || typeof muted !== "object") return false;
+  const state = (muted as Record<string, { expiresAt?: unknown }>)[uid];
+  if (!state) return false;
+  const expiresAt = muteExpiry(state.expiresAt);
+  return expiresAt == null || expiresAt > Date.now();
+}
+
+function shownName(data: Record<string, unknown> | undefined) {
+  const raw = String(data?.name || data?.displayName || "Carloop").trim();
+  const role = String(data?.role || data?.accountType || "");
+  if (role === "seller") return raw || "Salesperson";
+  const parts = raw.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return parts[0] || "Buyer";
+  return `${parts[0]} ${parts[parts.length - 1].replace(/\./g, "").slice(0, 1)}.`;
+}
+
+async function deliverNotice(opts: {
+  token: string;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+}) {
+  const res = await fetch("https://exp.host/--/api/v2/push/send", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Accept-encoding": "gzip, deflate",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      to: opts.token,
+      title: opts.title,
+      body: opts.body,
+      sound: "default",
+      channelId: "messages",
+      priority: "high",
+      data: opts.data,
+    }),
+  });
+  if (!res.ok) {
+    console.error("[Carloop] Message push failed", res.status);
+  }
+}
+
+export function notifyChat(opts: {
+  senderId: string;
+  users: string[];
+  conversationId: string;
+  body: string;
+}) {
+  const otherId = opts.users.find((id) => id !== opts.senderId);
+  if (!otherId) return;
+  void (async () => {
+    const [senderSnap, otherSnap] = await Promise.all([
+      getDoc(doc(db, "users", opts.senderId)),
+      getDoc(doc(db, "users", otherId)),
+    ]);
+    let conversation: Record<string, unknown> | undefined;
+    try {
+      conversation = (await getDocFromServer(doc(db, "conversations", opts.conversationId))).data();
+    } catch (error) {
+      console.warn("[Carloop] Skipping chat push; mute state could not be read", error);
+      return;
+    }
+    if (recipientMuted(conversation, otherId)) return;
+    const token = otherSnap.data()?.expoPushToken;
+    if (typeof token !== "string" || !token) return;
+    await deliverNotice({
+      token,
+      title: shownName(senderSnap.data()),
+      body: opts.body.slice(0, 140),
+      data: { type: "message", conversationId: opts.conversationId },
+    });
+  })().catch((error) => {
+    console.warn("[Carloop] Could not notify chat", error);
+  });
+}
+
+export function notifySellerInterest(opts: { sellerId: string; buyerId: string; title: string }) {
+  if (!opts.sellerId || opts.sellerId === opts.buyerId) return;
+  void (async () => {
+    const [sellerSnap, buyerSnap] = await Promise.all([
+      getDoc(doc(db, "users", opts.sellerId)),
+      getDoc(doc(db, "users", opts.buyerId)),
+    ]);
+    const token = sellerSnap.data()?.expoPushToken;
+    if (typeof token !== "string" || !token) return;
+    await deliverNotice({
+      token,
+      title: shownName(buyerSnap.data()),
+      body: `Showed interest in ${opts.title}`,
+      data: { type: "interest", buyerId: opts.buyerId },
+    });
+  })().catch((error) => {
+    console.warn("[Carloop] Could not notify interest", error);
+  });
 }

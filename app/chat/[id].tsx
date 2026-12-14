@@ -42,7 +42,7 @@ export default function ChatThreadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { user, guest } = useAuth();
-  const { conversations, convKeyFor, otherName, muteConversation, unmuteConversation, deleteConversation, markMutedSeen } =
+  const { conversations, convKeyFor, otherName, muteConversation, unmuteConversation, deleteConversation, markMutedSeen, setViewingConversation } =
     useChat();
   const { startCall } = useCall();
   const [rows, setRows] = useState<ChatMessage[]>([]);
@@ -83,6 +83,12 @@ export default function ChatThreadScreen() {
     if (guest || !id || !mutedThread) return;
     void markMutedSeen(id);
   }, [guest, id, markMutedSeen, mutedThread]);
+
+  useEffect(() => {
+    if (guest || !id) return;
+    setViewingConversation(id);
+    return () => setViewingConversation(null);
+  }, [guest, id, setViewingConversation]);
 
   useEffect(() => {
     if (guest || !peerId) return;

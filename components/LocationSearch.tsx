@@ -20,11 +20,12 @@ import {
 type Props = {
   value: string;
   placeholder?: string;
+  appearance?: "plain";
   onChangeText: (next: string) => void;
   onResolved: (place: ResolvedPlace | null) => void;
 };
 
-export function LocationSearch({ value, placeholder, onChangeText, onResolved }: Props) {
+export function LocationSearch({ value, placeholder, appearance, onChangeText, onResolved }: Props) {
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -81,7 +82,7 @@ export function LocationSearch({ value, placeholder, onChangeText, onResolved }:
     <View>
       <View>
         <TextInput
-          style={formStyles.input}
+          style={appearance === "plain" ? styles.plainInput : formStyles.input}
           value={value}
           onChangeText={(next) => {
             onChangeText(next);
@@ -89,13 +90,16 @@ export function LocationSearch({ value, placeholder, onChangeText, onResolved }:
             setCommitted("");
           }}
           placeholder={placeholder ?? "City, neighborhood, or address"}
+          placeholderTextColor={colors.textMuted}
           autoCorrect={false}
           autoCapitalize="words"
         />
-        {busy ? <ActivityIndicator style={styles.spinner} color={colors.brand} /> : null}
+        {busy ? (
+          <ActivityIndicator style={appearance === "plain" ? styles.spinnerPlain : styles.spinner} color={colors.brand} />
+        ) : null}
       </View>
       {suggestions.length ? (
-        <View style={styles.list}>
+        <View style={appearance === "plain" ? styles.plainList : styles.list}>
           {suggestions.map((item) => (
             <TouchableOpacity key={item.id} style={styles.row} onPress={() => pick(item)} activeOpacity={0.75}>
               <Ionicons name="location-outline" size={18} color={colors.brand} />
@@ -113,10 +117,30 @@ export function LocationSearch({ value, placeholder, onChangeText, onResolved }:
 }
 
 const styles = StyleSheet.create({
+  plainInput: {
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: colors.background,
+    paddingHorizontal: 14,
+    fontFamily: fonts.regular,
+    fontSize: 16,
+    color: colors.text,
+  },
   spinner: {
     position: "absolute",
     right: 14,
     top: 16,
+  },
+  spinnerPlain: {
+    position: "absolute",
+    right: 14,
+    top: 14,
+  },
+  plainList: {
+    marginTop: 8,
+    borderRadius: 12,
+    backgroundColor: colors.background,
+    overflow: "hidden",
   },
   list: {
     marginTop: 8,

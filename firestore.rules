@@ -61,6 +61,15 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /meetCards/{code} {
+      allow read: if true;
+      allow create, update: if signedIn()
+        && request.resource.data.buyerId == request.auth.uid
+        && request.resource.data.code == code
+        && request.resource.data.keys().hasOnly(["code", "buyerId", "firstName", "lookingFor", "city", "photoUrl", "updatedAt"]);
+      allow delete: if signedIn() && resource.data.buyerId == request.auth.uid;
+    }
+
     match /vehicles/{vehicleId} {
       allow read: if true;
       allow create: if signedIn() && request.resource.data.sellerId == request.auth.uid;
